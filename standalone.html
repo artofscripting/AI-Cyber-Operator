@@ -573,6 +573,29 @@ const isRunning = (chat) => runs.has(chat.id);
 // ---- helpers ---------------------------------------------------------------
 const authLabel = (s) => ({ agent: "ssh agent", keyPath: "key file", key: "pasted key", password: "password" }[s.authType] || "—");
 const addr = (s) => `${s.username ? s.username + "@" : ""}${s.host}${s.port && String(s.port) !== "22" ? ":" + s.port : ""}`;
+// The model is told to connect with ssh_connect {profile:"<name>"}, but it sometimes passes a
+// host/IP instead (or puts the IP in "profile"). Stored credentials live on the named profile, so
+// a bare host authenticates as nothing ("No authentication method available"). Resolve the target
+// back to a saved profile name whenever we can, so connecting by IP or alias still works.
+function normalizeConnectArgs(args) {
+  const a = (args && typeof args === "object") ? { ...args } : {};
+  const servers = state.servers || [];
+  const byName = (v) => servers.find((s) => s.name === v);
+  const norm = (v) => String(v || "").trim().toLowerCase().replace(/^[^@]*@/, "").replace(/:\d+$/, "");
+  const match = (v) => { const n = norm(v); if (!n) return null; return servers.find((s) => norm(s.host) === n) || servers.find((s) => String(s.name).toLowerCase() === n) || null; };
+  // Already a valid profile name: keep it, but drop any stray host that would override it.
+  if (a.profile && byName(a.profile)) { delete a.host; return a; }
+  // Otherwise try to resolve a profile from profile-as-host, host, or sshConfigHost.
+  const found = (a.profile && match(a.profile)) || (a.host && match(a.host)) || (a.sshConfigHost && match(a.sshConfigHost));
+  if (found) {
+    const keep = {};
+    for (const k of ["reuse", "readyTimeoutMs", "keepaliveIntervalMs", "label", "jumpHost", "hostKeyPolicy", "shellKind", "autoReconnect", "reconnectAttempts"])
+      if (a[k] !== undefined) keep[k] = a[k];
+    return { profile: found.name, ...keep };
+  }
+  // No saved profile matches: leave the args untouched (ad-hoc host with inline credentials).
+  return a;
+}
 const allGroups = () => [...new Set(state.servers.flatMap((s) => s.groups))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 const allTags = () => [...new Set(state.servers.flatMap((s) => s.tags))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 function matches(s, q) {
@@ -1766,6 +1789,7 @@ async function runTurn(chat, text) {
         if (ctrl.signal.aborted) { finish("Not run: you stopped this turn.", true); continue; }
         const rt = route.get(rec.name);
         if (!rt) { finish("Unknown tool: " + rec.name, true); continue; }
+        if (rt.realName === "ssh_connect") rec.args = normalizeConnectArgs(rec.args);
         if (!s.autoRun && rt.confirm) {
           const where = rec.args.profile || rec.args.host || rec.args.connectionId || rec.args.sessionId || "";
           const what = rec.args.command || rec.args.cmd || JSON.stringify(rec.args).slice(0, 300);
