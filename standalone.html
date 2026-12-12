@@ -377,10 +377,21 @@
         <div class="card">
           <h3>AI endpoint</h3>
           <p class="note">This page talks straight from your browser to an AI server you choose. Enter its address and key here. They are saved only in this browser (localStorage) on this device, and never leave it except in the requests you send to that endpoint. The endpoint must allow browser (CORS) requests.</p>
+          <label class="field"><span>Start from</span><select id="set-preset">
+            <option value="">Choose a provider to fill in the address…</option>
+            <option value="anthropic">Anthropic API</option>
+            <option value="bedrock">Amazon Bedrock (Bedrock API key)</option>
+            <option value="vertex">Google Vertex AI (through a gateway)</option>
+            <option value="gateway-anthropic">Company gateway, Anthropic-compatible</option>
+            <option value="gateway-openai">Company gateway or LiteLLM, OpenAI-compatible</option>
+            <option value="local">Local model server (Ollama, LM Studio)</option>
+          </select></label>
+          <p id="preset-note" class="note" hidden></p>
           <div class="segmented" role="radiogroup" aria-label="Provider">
             <label><input type="radio" name="provider" value="openai" checked><span>OpenAI-compatible</span></label>
             <label><input type="radio" name="provider" value="anthropic"><span>Anthropic</span></label>
           </div>
+          <label class="field" id="auth-field"><span>Send the key as</span><select id="set-auth"><option value="x-api-key">x-api-key header (Anthropic API)</option><option value="bearer">Authorization: Bearer (Bedrock API keys, most gateways)</option></select></label>
           <label class="field"><span>Server URL</span><input id="set-url" type="url" spellcheck="false" placeholder="https://api.openai.com/v1"></label>
           <label class="field"><span>API key</span><input id="set-key" type="password" spellcheck="false" autocomplete="off" placeholder="sk-…"></label>
           <div class="grid2">
@@ -1166,6 +1177,7 @@ $("#import-file").addEventListener("change", async (e) => { const f = e.target.f
 function applyImportedSettings(s) {
   const clean = {};
   if (s.provider === "anthropic" || s.provider === "openai") clean.provider = s.provider;
+  if (s.authHeader === "bearer" || s.authHeader === "x-api-key") clean.authHeader = s.authHeader;
   for (const k of ["url", "model", "sshUrl"]) if (typeof s[k] === "string") clean[k] = s[k];
   // Exports carry no keys: an empty one keeps the key this browser already has.
   for (const k of ["key", "sshKey"]) if (typeof s[k] === "string" && s[k]) clean[k] = s[k];
@@ -1313,6 +1325,7 @@ function loadSettingsForm() {
   for (const r of document.querySelectorAll('input[name="provider"]')) r.checked = r.value === s.provider;
   $("#set-url").value = s.url; $("#set-key").value = s.key; $("#set-model").value = s.model; $("#set-maxtokens").value = s.maxTokens;
   $("#set-ctxwindow").value = s.ctxWindow || "";
+  $("#set-auth").value = s.authHeader === "bearer" ? "bearer" : "x-api-key";
   $("#set-redact").checked = s.redact !== false;
   $("#set-retention").value = s.retentionDays || 0;
   reflectLock();
@@ -1363,17 +1376,49 @@ function provider() { return document.querySelector('input[name="provider"]:chec
 function updateUrlPlaceholder() {
   const p = provider();
   $("#set-url").placeholder = p === "anthropic" ? "https://api.anthropic.com" : "https://api.openai.com/v1";
-  $("#set-model").placeholder = p === "anthropic" ? "claude-3-5-sonnet-latest" : "gpt-4o-mini";
+  $("#set-model").placeholder = p === "anthropic" ? "claude-opus-5-5" : "gpt-4o-mini";
+  $("#auth-field").hidden = p !== "anthropic";
+}
+
+/**
+ * Where the model can run, as a starting point for the fields below. A browser page reaches the
+ * endpoint directly, so it must allow browser (CORS) requests; when it does not (and for Vertex
+ * AI, which needs short-lived Google tokens), go through a gateway such as LiteLLM.
+ */
+const PRESETS = {
+  anthropic: { provider: "anthropic", url: "https://api.anthropic.com", auth: "x-api-key", model: "claude-opus-5-5", note: "Anthropic's API. The key is an Anthropic API key." },
+  bedrock: { provider: "anthropic", url: "https://bedrock-mantle.us-east-1.api.aws/anthropic", auth: "bearer", model: "anthropic.claude-opus-5-5", note: "Amazon Bedrock's Messages API. Change us-east-1 to your region, and use a Bedrock API key. If the browser is refused (CORS), put a gateway in between." },
+  vertex: { provider: "openai", url: "https://litellm.corp.example/v1", auth: "bearer", model: "vertex_ai/claude-opus-5-5", note: "Vertex AI needs short-lived Google credentials that a web page cannot get, so go through a gateway that holds them (LiteLLM supports Vertex AI). Enter the gateway's address and key." },
+  "gateway-anthropic": { provider: "anthropic", url: "https://ai-gateway.corp.example/anthropic", auth: "bearer", model: "claude-opus-5-5", note: "Your company's gateway, speaking the Anthropic Messages API. It must allow this page's origin (CORS)." },
+  "gateway-openai": { provider: "openai", url: "https://ai-gateway.corp.example/v1", auth: "bearer", model: "claude-opus-5-5", note: "A gateway speaking the OpenAI Chat Completions API (LiteLLM, OpenRouter, your own). It must allow this page's origin (CORS)." },
+  local: { provider: "openai", url: "http://localhost:11434/v1", auth: "bearer", model: "llama3.1", note: "A model server on this computer. Ollama: set OLLAMA_ORIGINS to allow this page." },
+};
+$("#set-preset").addEventListener("change", (e) => {
+  const p = PRESETS[e.target.value];
+  $("#preset-note").hidden = !p;
+  if (!p) return;
+  for (const r of document.querySelectorAll('input[name="provider"]')) r.checked = r.value === p.provider;
+  $("#set-url").value = p.url;
+  $("#set-model").value = p.model;
+  $("#set-auth").value = p.auth;
+  $("#preset-note").textContent = p.note;
+  updateUrlPlaceholder();
+});
+
+/** Headers for an Anthropic Messages API request: the key as x-api-key or as a bearer token. */
+function anthropicHeaders(cfg) {
+  const auth = cfg.authHeader === "bearer" ? { authorization: "Bearer " + cfg.key } : { "x-api-key": cfg.key };
+  return { "content-type": "application/json", ...auth, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" };
 }
 for (const r of document.querySelectorAll('input[name="provider"]')) r.addEventListener("change", updateUrlPlaceholder);
 $("#set-save").addEventListener("click", () => {
-  Object.assign(state.settings, { provider: provider(), url: $("#set-url").value.trim(), key: $("#set-key").value, model: $("#set-model").value.trim(), maxTokens: Math.max(1, parseInt($("#set-maxtokens").value, 10) || 1024), ctxWindow: Math.max(0, parseInt($("#set-ctxwindow").value, 10) || 0) });
+  Object.assign(state.settings, { provider: provider(), authHeader: $("#set-auth").value, url: $("#set-url").value.trim(), key: $("#set-key").value, model: $("#set-model").value.trim(), maxTokens: Math.max(1, parseInt($("#set-maxtokens").value, 10) || 1024), ctxWindow: Math.max(0, parseInt($("#set-ctxwindow").value, 10) || 0) });
   saveSettings(); reflectSettings(); renderChatBar();
   $("#set-msg").textContent = "Saved."; setTimeout(() => ($("#set-msg").textContent = ""), 2000);
 });
 $("#set-test").addEventListener("click", async () => {
   const msg = $("#set-msg"); msg.className = "hint"; msg.textContent = "Testing…";
-  const cfg = { provider: provider(), url: $("#set-url").value.trim(), key: $("#set-key").value, model: $("#set-model").value.trim(), maxTokens: 16 };
+  const cfg = { provider: provider(), authHeader: $("#set-auth").value, url: $("#set-url").value.trim(), key: $("#set-key").value, model: $("#set-model").value.trim(), maxTokens: 16 };
   try {
     let got = "";
     await streamAI([{ role: "user", content: "Reply with the single word: OK" }], cfg, (d) => (got += d));
@@ -1473,7 +1518,7 @@ async function streamAI(messages, cfg, onDelta, signal) {
   let url, headers, body;
   if (cfg.provider === "anthropic") {
     url = base + "/v1/messages";
-    headers = { "content-type": "application/json", "x-api-key": cfg.key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" };
+    headers = anthropicHeaders(cfg);
     const sys = messages.find((m) => m.role === "system");
     body = { model: cfg.model, max_tokens: cfg.maxTokens || 1024, stream: true, system: sys ? sys.content : undefined, messages: messages.filter((m) => m.role !== "system") };
   } else {
@@ -2056,7 +2101,7 @@ async function callModel({ system, items, tools = [], maxTokens }, signal) {
   if (s.provider === "anthropic") {
     const body = { model: s.model, max_tokens: max || 1024, system, messages: toAnthropicMessages(items) };
     if (tools.length) body.tools = tools.map((t) => ({ name: t.name, description: t.description || "", input_schema: t.inputSchema || { type: "object", properties: {} } }));
-    const res = await fetch(base + "/v1/messages", { method: "POST", headers: { "content-type": "application/json", "x-api-key": s.key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" }, body: JSON.stringify(body), signal });
+    const res = await fetch(base + "/v1/messages", { method: "POST", headers: anthropicHeaders(s), body: JSON.stringify(body), signal });
     if (!res.ok) throw new Error(await errText(res));
     const j = await res.json(), u = j.usage;
     return {
