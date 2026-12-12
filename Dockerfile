@@ -1,6 +1,6 @@
 # AI Cyber Operator, standalone page: served over HTTPS by unprivileged nginx.
 #   docker compose up -d --build      then open https://localhost:8443
-FROM nginxinc/nginx-unprivileged:1.27-alpine
+FROM nginxinc/nginx-unprivileged:1.31-alpine
 USER root
 RUN apk add --no-cache openssl \
  && mkdir -p /certs && chown nginx:nginx /certs
