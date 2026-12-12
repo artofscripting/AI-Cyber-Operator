@@ -383,7 +383,8 @@
           <h3>Command execution</h3>
           <p class="note">Point the page at your <strong>ssh-terminal</strong> MCP server to let the AI actually run commands on your servers — it connects by saved profile and runs <code>ssh_exec</code> and the like, driven by your AI endpoint's tool-calling. ssh-terminal must allow this page's origin (CORS), and your AI endpoint must support tools/function-calling. The bearer token is stored only in this browser. Required: without it the chat can't do anything on your servers.</p>
           <p class="note">Don't have ssh-terminal yet? <a href="https://github.com/artofscripting/ssh-terminal-mcp/releases/" target="_blank" rel="noopener noreferrer">Download ssh-terminal-mcp</a> (includes a Windows installer).</p>
-          <label class="field"><span>ssh-terminal MCP URL</span><input id="set-ssh-url" type="url" spellcheck="false" placeholder="http://127.0.0.1:5500/mcp"></label>
+          <label class="field"><span>ssh-terminal MCP URL</span><input id="set-ssh-url" type="url" spellcheck="false" placeholder="https://127.0.0.1:5500/mcp"></label>
+          <p class="note">If ssh-terminal uses a self-signed certificate, this browser has to trust it first: a web page cannot skip the browser's certificate check. Open <a id="ssh-cert-link" href="https://127.0.0.1:5500/docs" target="_blank" rel="noopener noreferrer">ssh-terminal</a> in a new tab, choose <em>Advanced</em> and <em>Proceed</em>, then come back. To trust it for good, add its certificate to your computer's trusted root certificates.</p>
           <label class="field"><span>Bearer token</span><input id="set-ssh-key" type="password" spellcheck="false" autocomplete="off" placeholder="from ~/.ssh-terminal-mcp/api-key"></label>
           <label style="display:flex;gap:9px;align-items:center;margin-bottom:14px;font-size:13px"><input type="checkbox" id="set-ssh-autorun"><span>Run commands without asking me each time (otherwise confirm each command, connect and file write)</span></label>
           <div class="actions">
@@ -1125,6 +1126,9 @@ $("#set-ssh-save").addEventListener("click", () => {
   saveSettings(); reflectSettings();
   $("#set-ssh-msg").className = "hint"; $("#set-ssh-msg").textContent = "Saved."; setTimeout(() => ($("#set-ssh-msg").textContent = ""), 2000);
 });
+$("#set-ssh-url").addEventListener("input", () => {
+  try { $("#ssh-cert-link").href = new URL($("#set-ssh-url").value.trim() || "https://127.0.0.1:5500/mcp").origin + "/docs"; } catch {}
+});
 $("#set-ssh-test").addEventListener("click", async () => {
   const msg = $("#set-ssh-msg"); msg.className = "hint"; msg.textContent = "Connecting…";
   try {
@@ -1553,7 +1557,17 @@ function createMcp(label) {
       if (this.key) headers.authorization = "Bearer " + this.key;
       if (this.sessionId) headers["mcp-session-id"] = this.sessionId;
       if (this.ready) headers["mcp-protocol-version"] = this.protocol;
-      const res = await fetch(this.url, { method: "POST", headers, body: JSON.stringify(payload) });
+      let res;
+      try {
+        res = await fetch(this.url, { method: "POST", headers, body: JSON.stringify(payload) });
+      } catch (err) {
+        // A failed fetch gives no reason. For an https address, the usual one is a certificate this
+        // browser does not trust (ssh-terminal's own, self-signed): say what to do about it.
+        let origin = "";
+        try { origin = new URL(this.url).origin; } catch {}
+        if (origin.startsWith("https:")) throw new Error(`Could not reach ${this.label} at ${origin}. If it uses a self-signed certificate, open ${origin}/docs in a new tab, choose Advanced, then Proceed, and try again. (Otherwise check that it is running and allows this page's origin.)`);
+        throw new Error(`Could not reach ${this.label} at ${this.url} (${err.message}). Check that it is running and allows this page's origin (CORS).`);
+      }
       const sid = res.headers.get("mcp-session-id"); if (sid) this.sessionId = sid;
       if (!expectResponse) { try { await res.body?.cancel(); } catch {} return null; }
       if (!res.ok) { const t = await res.text().catch(() => ""); throw new Error(`${this.label} ${method} ${res.status}${t ? ": " + t.slice(0, 160) : ""}`); }
