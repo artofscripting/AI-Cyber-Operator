@@ -42,7 +42,7 @@ if (config.password) {
       const given = Buffer.from(decoded.slice(decoded.indexOf(":") + 1));
       if (given.length === expected.length && crypto.timingSafeEqual(given, expected)) return next();
     }
-    res.set("WWW-Authenticate", 'Basic realm="System Forge", charset="UTF-8"').status(401).send("Authentication required.");
+    res.set("WWW-Authenticate", 'Basic realm="AI Cyber Operator", charset="UTF-8"').status(401).send("Authentication required.");
   });
 }
 
@@ -307,7 +307,7 @@ const server = app.listen(config.port, config.host, async () => {
       for (const a of addrs ?? []) if (a.family === "IPv4" && !a.internal) urls.push(`http://${a.address}:${config.port}`);
     }
   }
-  console.log(`System Forge listening on ${config.host}:${config.port}`);
+  console.log(`AI Cyber Operator listening on ${config.host}:${config.port}`);
   for (const url of urls) console.log(`  ${url}`);
   const status = await mcp.status();
   console.log(

@@ -1,4 +1,4 @@
-# System Forge
+# AI Cyber Operator
 
 A web console for the [ssh-terminal MCP server](https://github.com/artofscripting/ssh-terminal-mcp/releases/). Set your servers up once, then ask Claude in plain language to update them, deploy to them, or work out what is wrong. Claude does the work over SSH while you watch every command and its output.
 

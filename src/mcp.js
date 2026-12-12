@@ -41,7 +41,7 @@ export class McpBridge {
   async #connect() {
     if (this.client) return this.client;
     this.connecting ??= (async () => {
-      const client = new Client({ name: "system-forge", version: "1.0.0" });
+      const client = new Client({ name: "ai-cyber-operator", version: "1.0.0" });
       const transport = new StreamableHTTPClientTransport(new URL(this.url), {
         fetch: patientFetch,
         requestInit: this.apiKey ? { headers: { Authorization: `Bearer ${this.apiKey}` } } : undefined,

@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   ============================================================================
-  System Forge - standalone, client only. One file, no backend, no build.
+  AI Cyber Operator - standalone, client only. One file, no backend, no build.
   Open it directly in a browser (file://) or host it on any static server.
 
   CORS REQUIREMENT (important)
@@ -32,7 +32,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>System Forge — Standalone</title>
+<title>AI Cyber Operator — Standalone</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23d9714a'/%3E%3Cpath d='M9 11l6 5-6 5M17 21h7' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
   :root {
@@ -264,7 +264,7 @@
     <header class="brand">
       <span class="logo"><svg viewBox="0 0 32 32" width="28" height="28"><rect width="32" height="32" rx="7" fill="var(--accent)"/><path d="M9 11l6 5-6 5M17 21h7" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
       <div class="grow">
-        <h1>System Forge</h1>
+        <h1>AI Cyber Operator</h1>
         <p class="sub" id="ai-status"><span class="dot"></span><span>Standalone</span></p>
       </div>
     </header>
@@ -478,7 +478,7 @@
 <script>
 "use strict";
 // ============================================================================
-// System Forge — standalone, client-only. No backend, no build step.
+// AI Cyber Operator — standalone, client-only. No backend, no build step.
 // Everything (settings, servers, chat) is kept in this browser's localStorage.
 // ============================================================================
 
@@ -897,13 +897,13 @@ function removeServer(id) {
 // ---- export / import -------------------------------------------------------
 function exportServers() {
   const payload = {
-    type: "system-forge", version: 1, exportedAt: new Date().toISOString(),
+    type: "ai-cyber-operator", version: 1, exportedAt: new Date().toISOString(),
     settings: { ...state.settings }, // AI endpoint + ssh-terminal (MCP) settings, including keys/tokens
     servers: state.servers.map(({ id, ...rest }) => rest),
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
-  const a = h("a", { href: url, download: `server-manager-${new Date().toISOString().slice(0, 10)}.json` });
+  const a = h("a", { href: url, download: `ai-cyber-operator-servers-${new Date().toISOString().slice(0, 10)}.json` });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -1192,7 +1192,7 @@ function systemPrompt(ids, canRun) {
     : `You cannot connect or run commands yourself — give clear, safe guidance: exact commands to run and what to check. Prefer non-destructive steps and call out anything risky.`;
   const osRule = `Each server lists its OS and version — TAILOR every command to it and never run one that does not exist on that OS/version. Package managers by family: apt/apt-get (Debian, Ubuntu), dnf or yum (RHEL, CentOS, Fedora, Rocky, AlmaLinux, Amazon, Oracle), zypper (openSUSE, SLES), apk (Alpine), pacman (Arch), pkg (FreeBSD), pkg_add (OpenBSD), brew (macOS), pkg/pkgutil (Solaris/illumos). Prefer systemctl on systemd distros, service/rc on others. If a server's OS shows "unknown", find it out first (cat /etc/os-release; uname -srm) before assuming.`;
   const imgRule = `When a tool returns a chart URL, include it in your report with a short bold label before each — it renders inline automatically, no special syntax needed. A .png/.svg/.jpg URL shows as a static image; a .html URL shows as an interactive, zoomable chart. Prefer the interactive .html form when the tool offers one.`;
-  return `You are the operations assistant inside System Forge. ${how}\n\n${osRule}\n\n${imgRule}\n\n${ctx}`;
+  return `You are the operations assistant inside AI Cyber Operator. ${how}\n\n${osRule}\n\n${imgRule}\n\n${ctx}`;
 }
 
 // An OpenAI-compatible URL may actually point at Anthropic (its OpenAI-compat endpoint at
@@ -1565,7 +1565,7 @@ function createMcp(label) {
     async connect(url, key) {
       if (!url) throw new Error(`Set the ${this.label} URL in Settings.`);
       this.url = url; this.key = key; this.reset(); this.nextId = 1;
-      const init = await this.rpc("initialize", { protocolVersion: this.protocol, capabilities: {}, clientInfo: { name: "server-manager-html", version: "1" } });
+      const init = await this.rpc("initialize", { protocolVersion: this.protocol, capabilities: {}, clientInfo: { name: "ai-cyber-operator-standalone", version: "1" } });
       if (init && init.protocolVersion) this.protocol = init.protocolVersion;
       this.ready = true;
       await this.rpc("notifications/initialized", undefined, false);
@@ -1949,7 +1949,7 @@ $("#chat-tabs").addEventListener("dblclick", (e) => {
 });
 
 // ---- compress / clear a chat's context ---------------------------------------
-const SUMMARY_INSTRUCTIONS = `Below is the transcript of a System Forge session: an operator and an AI assistant working on the operator's servers over SSH. Write a handoff summary of it, so the work can continue in a fresh context window from the summary alone.
+const SUMMARY_INSTRUCTIONS = `Below is the transcript of an AI Cyber Operator session: an operator and an AI assistant working on the operator's servers over SSH. Write a handoff summary of it, so the work can continue in a fresh context window from the summary alone.
 
 Keep:
 - What the operator asked for, and any standing instructions or preferences they gave (things to avoid, how they want to approve work).

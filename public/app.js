@@ -1,4 +1,4 @@
-// System Forge — browser client: sidebar, chat with Claude, and the server form.
+// AI Cyber Operator — browser client: sidebar, chat with Claude, and the server form.
 // The Terminal view lives in terminal.js; Security, Recordings and the smaller dialogs in tools.js.
 
 import { $, h, api, store, esc, fmtDuration, fmtAgo, confirmButton, state, actions, emit, fill, authLabel, targetedServers, saveTargets, plural, narrow } from "./core.js";

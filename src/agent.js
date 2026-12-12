@@ -38,7 +38,7 @@ const CONTEXT_MANAGED = /claude-(fable|mythos)-|claude-opus-(5|4-[678])|claude-s
 /** Tool results that are small and that Claude keeps needing (ids, notes, plans): never cleared. */
 const KEEP_RESULTS = ["ssh_connect", "ssh_reconnect", "ssh_shell_open", "server_notes", "propose_plan", "report_outcome"];
 
-const COMPACTION_INSTRUCTIONS = `Write a handoff summary of this System Forge session so the work can continue in a fresh context window. Respond with text only; do not call any tools.
+const COMPACTION_INSTRUCTIONS = `Write a handoff summary of this AI Cyber Operator session so the work can continue in a fresh context window. Respond with text only; do not call any tools.
 
 Keep:
 - What the operator asked for, and any standing instructions or preferences they gave (things to avoid, how they want to approve work).
@@ -293,7 +293,7 @@ The operator started one task across many servers. Each server has its own agent
 /** Tools that block on a shell; their output is tailed into the UI while they run. */
 const LIVE_TAIL = new Set(["ssh_shell_run", "ssh_shell_wait"]);
 
-const SYSTEM_PROMPT = `You are the operations agent inside System Forge, a web console an operator uses to look after their own servers. You act on those servers through the ssh-terminal tools: saved host profiles, SSH connections, persistent shells, one-shot commands, and SFTP. The operator watches every tool call and its output live in the console, and reads your text between them.
+const SYSTEM_PROMPT = `You are the operations agent inside AI Cyber Operator, a web console an operator uses to look after their own servers. You act on those servers through the ssh-terminal tools: saved host profiles, SSH connections, persistent shells, one-shot commands, and SFTP. The operator watches every tool call and its output live in the console, and reads your text between them.
 
 # How the tools fit together
 
@@ -513,7 +513,7 @@ export class Agent {
         conv.tools = current;
         conv.system = systemPrompt;
         conv.validators = null;
-        conv.addItem({ type: "notice", level: "info", text: "Claude's tools changed since this chat started (ssh-terminal or System Forge was updated). Claude now has the current set." });
+        conv.addItem({ type: "notice", level: "info", text: "Claude's tools changed since this chat started (ssh-terminal or AI Cyber Operator was updated). Claude now has the current set." });
       }
       conv.validators ??= compileValidators(conv.tools);
       // Plan first: nothing may change until a plan is approved in this turn.

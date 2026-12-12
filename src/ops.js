@@ -189,7 +189,7 @@ export function opsRouter({ mcp, directory, fleet, notes }) {
         return out;
       });
       const existing = new Set(servers.map((s) => s.name));
-      const body = { type: "system-forge", version: 1, exportedAt: new Date().toISOString(), servers, groups: fleet.groups(existing) };
+      const body = { type: "ai-cyber-operator", version: 1, exportedAt: new Date().toISOString(), servers, groups: fleet.groups(existing) };
       res.setHeader("Content-Disposition", `attachment; filename="servers-${new Date().toISOString().slice(0, 10)}.json"`);
       res.json(body);
     }),
