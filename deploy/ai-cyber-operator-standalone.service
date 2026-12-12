@@ -1,0 +1,19 @@
+# The standalone page with Docker Compose, started at boot.
+#   sudo cp -r . /opt/ai-cyber-operator-standalone
+#   sudo cp deploy/ai-cyber-operator-standalone.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now ai-cyber-operator-standalone
+[Unit]
+Description=AI Cyber Operator standalone page (Docker Compose)
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+WorkingDirectory=/opt/ai-cyber-operator-standalone
+ExecStart=/usr/bin/docker compose up -d --build --remove-orphans
+ExecStop=/usr/bin/docker compose down
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target
