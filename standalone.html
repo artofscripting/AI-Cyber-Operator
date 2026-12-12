@@ -246,6 +246,8 @@
   .segmented input { display: none; }
   .actions { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
 
+  .lock-screen { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: var(--bg); padding: 20px; }
+  .lock-card { width: 100%; max-width: 420px; }
   dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); padding: 22px; max-width: 540px; width: calc(100% - 32px); }
   dialog::backdrop { background: #000a; }
   dialog h3 { margin: 0 0 16px; }
@@ -260,6 +262,15 @@
 </style>
 </head>
 <body>
+<div id="lock-screen" class="lock-screen" hidden>
+  <form id="lock-form" class="card lock-card" autocomplete="off">
+    <h3>This browser's data is locked</h3>
+    <p class="note">Settings, keys and chats stored here are encrypted with your passphrase.</p>
+    <label class="field"><span>Passphrase</span><input id="lock-pass" type="password" autocomplete="current-password" required></label>
+    <div class="actions"><button class="btn primary" type="submit">Unlock</button><button id="lock-reset" class="btn danger" type="button">Forgot it: delete stored data</button></div>
+    <p id="lock-msg" class="hint" role="alert"></p>
+  </form>
+</div>
 <div id="app">
   <aside id="sidebar">
     <header class="brand">
@@ -411,6 +422,24 @@
         </div>
 
         <div class="card">
+          <h3>Data protection</h3>
+          <p class="note">Server credentials are never stored here: ssh-terminal keeps them. What is stored here (the AI key, ssh-terminal's token, the server list and your chats) can be encrypted with a passphrase you type each time the page opens. Without the passphrase it cannot be recovered.</p>
+          <p id="lock-state" class="hint"></p>
+          <div class="grid2">
+            <label class="field"><span>Passphrase (12 characters or more)</span><input id="lock-new" type="password" autocomplete="new-password"></label>
+            <label class="field"><span>Passphrase again</span><input id="lock-new2" type="password" autocomplete="new-password"></label>
+          </div>
+          <div class="actions">
+            <button id="lock-on" class="btn primary" type="button">Encrypt with this passphrase</button>
+            <button id="lock-now" class="btn" type="button" hidden>Lock now</button>
+            <button id="lock-off" class="btn danger" type="button" hidden>Remove the passphrase</button>
+            <span id="lock-set-msg" class="hint"></span>
+          </div>
+          <label style="display:flex;gap:9px;align-items:center;margin:16px 0 10px;font-size:13px"><input type="checkbox" id="set-redact"><span>Mask passwords, keys and tokens in command output before it is kept in a chat or sent to the AI</span></label>
+          <label class="field"><span>Delete chats not used for this many days (0 keeps them)</span><input id="set-retention" type="number" min="0" step="1" style="max-width:160px"></label>
+        </div>
+
+        <div class="card">
           <h3>Backup &amp; restore</h3>
           <p class="note">Your servers, groups, tags and settings live in this browser. Export writes a JSON file you can keep or move to another browser; import reads it back. Exports contain no server credentials (ssh-terminal keeps those) and no keys or tokens: enter those again after importing into another browser.</p>
           <div class="actions">
@@ -481,8 +510,7 @@
   </form>
 </dialog>
 
-<script>
-"use strict";
+<script type="module">
 // ============================================================================
 // AI Cyber Operator — standalone, client-only. No backend, no build step.
 // Everything (settings, servers, chat) is kept in this browser's localStorage.
@@ -504,12 +532,139 @@ function h(tag, attrs, ...kids) {
   for (const kid of kids.flat()) if (kid != null && kid !== false) n.append(kid);
   return n;
 }
+// ---- storage: localStorage, encrypted when a passphrase lock is on ----------------------------
+// Without a lock, values are JSON in localStorage ("csm1.<key>"). With one, each value is
+// "enc1:" + base64(iv | AES-GCM ciphertext) under a key derived from the passphrase (PBKDF2,
+// SHA-256, 600,000 iterations); the page asks for the passphrase before it starts, and keeps the
+// decrypted values only in memory.
+const LOCK = "csm1.lock";
+const PBKDF2_ITERATIONS = 600_000;
+const te = new TextEncoder(), td = new TextDecoder();
+const b64 = (bytes) => btoa(String.fromCharCode(...bytes));
+const unb64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+async function deriveKey(passphrase, salt, iterations = PBKDF2_ITERATIONS) {
+  const base = await crypto.subtle.importKey("raw", te.encode(passphrase), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+async function sealText(key, text) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, te.encode(text)));
+  const out = new Uint8Array(iv.length + ct.length); out.set(iv); out.set(ct, iv.length);
+  // btoa on a large array: chunk it so the spread does not overflow the call stack
+  let s = ""; for (let i = 0; i < out.length; i += 0x8000) s += String.fromCharCode(...out.subarray(i, i + 0x8000));
+  return "enc1:" + btoa(s);
+}
+async function openText(key, sealed) {
+  const raw = unb64(sealed.slice(5));
+  return td.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: raw.subarray(0, 12) }, key, raw.subarray(12)));
+}
+const storageKeys = () => Object.keys(localStorage).filter((k) => k.startsWith("csm1.") && k !== LOCK);
+
 const store = {
-  get(k, d) { try { const v = localStorage.getItem("csm1." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  cache: null, // Map of decrypted values while a lock is on
+  key: null,
+  _pending: Promise.resolve(),
+  onError: () => {},
+  get locked() { return Boolean(localStorage.getItem(LOCK)); },
+  get(k, d) {
+    if (this.cache) return this.cache.has(k) ? this.cache.get(k) : d;
+    try { const v = localStorage.getItem("csm1." + k); return v == null || v.startsWith("enc1:") ? d : JSON.parse(v); } catch { return d; }
+  },
   /** False when the browser refused the write (quota or private mode): the app keeps working in memory. */
-  set(k, v) { try { localStorage.setItem("csm1." + k, JSON.stringify(v)); return true; } catch { return false; } },
-  del(k) { try { localStorage.removeItem("csm1." + k); } catch { /* nothing to remove */ } },
+  set(k, v) {
+    if (this.cache) { this.cache.set(k, v); this._write(k, v); return true; }
+    try { localStorage.setItem("csm1." + k, JSON.stringify(v)); return true; } catch { return false; }
+  },
+  del(k) {
+    this.cache?.delete(k);
+    try { localStorage.removeItem("csm1." + k); } catch { /* nothing to remove */ }
+  },
+  _write(k, v) {
+    const text = JSON.stringify(v), key = this.key;
+    this._pending = this._pending.then(async () => {
+      try { localStorage.setItem("csm1." + k, await sealText(key, text)); } catch (err) { this.onError(err); }
+    });
+  },
+  /** Decrypt everything with the passphrase. False when it is wrong. */
+  async unlock(passphrase) {
+    const lock = JSON.parse(localStorage.getItem(LOCK));
+    const key = await deriveKey(passphrase, unb64(lock.salt), lock.iterations);
+    try { if ((await openText(key, lock.check)) !== "aco-ok") return false; } catch { return false; }
+    const cache = new Map();
+    for (const full of storageKeys()) {
+      const v = localStorage.getItem(full);
+      cache.set(full.slice(5), JSON.parse(v.startsWith("enc1:") ? await openText(key, v) : v));
+    }
+    Object.assign(this, { cache, key });
+    return true;
+  },
+  /** Turn the lock on (or change the passphrase): encrypt everything under a new key. */
+  async lock(passphrase) {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const key = await deriveKey(passphrase, salt);
+    const values = new Map(this.cache ?? storageKeys().map((full) => [full.slice(5), JSON.parse(localStorage.getItem(full))]));
+    for (const [k, v] of values) localStorage.setItem("csm1." + k, await sealText(key, JSON.stringify(v)));
+    localStorage.setItem(LOCK, JSON.stringify({ v: 1, salt: b64(salt), iterations: PBKDF2_ITERATIONS, check: await sealText(key, "aco-ok") }));
+    Object.assign(this, { cache: values, key });
+  },
+  /** Turn the lock off: store everything as plain JSON again. */
+  async unlockForGood() {
+    await this._pending;
+    for (const [k, v] of this.cache ?? []) localStorage.setItem("csm1." + k, JSON.stringify(v));
+    localStorage.removeItem(LOCK);
+    Object.assign(this, { cache: null, key: null });
+  },
+  flush() { return this._pending; },
 };
+
+/** With a lock on, nothing starts until the passphrase opens the stored data. */
+async function unlockIfNeeded() {
+  if (!store.locked) return;
+  const screen = $("#lock-screen"), input = $("#lock-pass"), msg = $("#lock-msg");
+  screen.hidden = false;
+  input.focus();
+  await new Promise((resolve) => {
+    $("#lock-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      msg.textContent = "Opening…";
+      if (await store.unlock(input.value)) { input.value = ""; screen.hidden = true; resolve(); }
+      else { msg.textContent = "That passphrase does not open this browser's data."; input.select(); }
+    });
+    $("#lock-reset").addEventListener("click", () => {
+      if (!confirm("Delete everything this page stored in this browser (settings, servers, chats)? It cannot be recovered without the passphrase.")) return;
+      for (const k of Object.keys(localStorage)) if (k.startsWith("csm1.")) localStorage.removeItem(k);
+      location.reload();
+    });
+  });
+}
+await unlockIfNeeded();
+
+// ---- masking of secrets in command output ------------------------------------------------------
+// Before command output is kept in a chat or sent to the AI, passwords, keys and tokens in it are
+// replaced with a marker. Pattern-based: a safety net, not a guarantee.
+const REDACT_RULES = [
+  ["private key", /-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY)-----[\s\S]*?-----END \1-----/g],
+  ["AWS access key id", /\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA)[A-Z0-9]{16}\b/g],
+  ["GitHub token", /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b/g],
+  ["GitLab token", /\bglpat-[A-Za-z0-9_-]{20,}\b/g],
+  ["Slack token", /\bxox[abposr]-[A-Za-z0-9-]{10,}\b/g],
+  ["Anthropic API key", /\bsk-ant-[A-Za-z0-9_-]{20,}\b/g],
+  ["OpenAI API key", /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}\b/g],
+  ["Stripe key", /\b(?:sk|rk)_live_[A-Za-z0-9]{20,}\b/g],
+  ["Google API key", /\bAIza[0-9A-Za-z_-]{35}\b/g],
+  ["JWT", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g],
+  ["password hash", /\$(?:1|2[abxy]?|5|6|y|gy|7)\$[^\s:$]{1,64}\$[./A-Za-z0-9]{8,}/g],
+  ["password", /\b([a-z][a-z0-9+.-]{1,20}:\/\/[^\s/:@]{1,128}:)([^\s/@]{1,256})(@)/gi, (_m, head, _pw, at) => `${head}[redacted password]${at}`],
+  ["credential", /\b(Authorization\s*:\s*(?:Bearer|Basic|Token|Digest)\s+)([A-Za-z0-9._~+/=-]{8,})/gi, (_m, head) => `${head}[redacted credential]`],
+  ["secret", /(\b|["'])((?:[A-Za-z0-9_.-]*(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?key|credentials?))["']?\s*(?:=|:|=>)\s*)(["']?)([^\s"',;#}]{4,})\3/gi,
+    (match, lead, head, quote, value) => (/^(?:\[redacted|\*+$|<[^>]*>$|\$\{?[A-Z_]+\}?$|true$|false$|null$|none$|yes$|no$)/i.test(value) ? match : `${lead}${head}${quote}[redacted secret]${quote}`)],
+];
+function maskSecrets(text) {
+  if (typeof text !== "string" || !text || state.settings.redact === false) return text;
+  let out = text;
+  for (const [kind, pattern, replace] of REDACT_RULES) out = out.replace(pattern, (...args) => (replace ? replace(...args) : `[redacted ${kind}]`));
+  return out;
+}
 
 // ---- chats -----------------------------------------------------------------
 // A chat: { id, title, items, cut, summary, matched, measured }.
@@ -552,7 +707,7 @@ function loadChats() {
 
 // ---- state -----------------------------------------------------------------
 const state = {
-  settings: Object.assign({ provider: "openai", url: "", key: "", model: "", maxTokens: 1024, ctxWindow: 0, sshUrl: "", sshKey: "", autoRun: false, mcpServers: [] }, store.get("settings", {})),
+  settings: Object.assign({ provider: "openai", url: "", key: "", model: "", maxTokens: 1024, ctxWindow: 0, sshUrl: "", sshKey: "", autoRun: false, mcpServers: [], redact: true, retentionDays: 0 }, store.get("settings", {})),
   servers: store.get("servers", []),            // [{id,name,host,port,username,authType,keyPath,description,tags:[],groups:[]}]
   targets: new Set(store.get("targets", [])),   // server ids ticked in the sidebar
   chats: loadChats(),                           // every chat, in the order of their tabs
@@ -563,6 +718,7 @@ const state = {
 // migrate: ensure arrays/ids
 for (const s of state.servers) { s.id ||= uid(); s.tags ||= []; s.groups ||= []; }
 if (!state.chats.some((c) => c.id === state.chatId)) state.chatId = state.chats.at(-1).id;
+store.onError = () => { storageFull = true; };
 
 const runs = new Map();   // chat id -> AbortController of the turn that chat is working on
 const drafts = new Map(); // chat id -> text typed but not sent
@@ -1157,6 +1313,9 @@ function loadSettingsForm() {
   for (const r of document.querySelectorAll('input[name="provider"]')) r.checked = r.value === s.provider;
   $("#set-url").value = s.url; $("#set-key").value = s.key; $("#set-model").value = s.model; $("#set-maxtokens").value = s.maxTokens;
   $("#set-ctxwindow").value = s.ctxWindow || "";
+  $("#set-redact").checked = s.redact !== false;
+  $("#set-retention").value = s.retentionDays || 0;
+  reflectLock();
   $("#set-ssh-url").value = s.sshUrl; $("#set-ssh-key").value = s.sshKey; $("#set-ssh-autorun").checked = !!s.autoRun;
   renderMcpList();
   updateUrlPlaceholder();
@@ -2001,7 +2160,7 @@ async function runTurn(chat, text) {
           if (!confirm(`Chat “${chat.title}”\n\nRun ${rt.realName}${where ? " on " + where : ""}?\n\n${what}`)) { finish("Declined by the user.", true); continue; }
         }
         rec.started = true; touch(chat);
-        try { const r = rt.local ? rt.local(chat, rec.args) : await rt.client.callTool(rt.realName, rec.args); finish((r.text || "(no output)").slice(0, RESULT_CAP), r.isError); }
+        try { const r = rt.local ? rt.local(chat, rec.args) : await rt.client.callTool(rt.realName, rec.args); finish(maskSecrets(r.text || "(no output)").slice(0, RESULT_CAP), r.isError); }
         catch (te) { finish("Error: " + te.message, true); }
       }
     }
@@ -2134,12 +2293,61 @@ function clearContext(chat) {
 $("#ctx-compress").addEventListener("click", () => compressContext(activeChat()));
 $("#ctx-clear").addEventListener("click", () => clearContext(activeChat()));
 
+// ---- data protection settings ----------------------------------------------
+$("#set-redact").addEventListener("change", (e) => { state.settings.redact = e.target.checked; saveSettings(); });
+$("#set-retention").addEventListener("change", (e) => { state.settings.retentionDays = Math.max(0, parseInt(e.target.value, 10) || 0); saveSettings(); purgeOldChats(); });
+
+/** Delete chats nobody has used for longer than the retention setting (never one that is working). */
+function purgeOldChats() {
+  const days = Number(state.settings.retentionDays) || 0;
+  if (!(days > 0)) return 0;
+  const cutoff = Date.now() - days * 86_400_000;
+  const old = state.chats.filter((c) => (c.updatedAt || 0) < cutoff && !isRunning(c));
+  if (!old.length) return 0;
+  for (const chat of old) { store.del("chat." + chat.id); chatLinks.delete(chat.id); }
+  state.chats = state.chats.filter((c) => !old.includes(c));
+  if (!state.chats.length) { const fresh = newChat(); state.chats.push(fresh); saveChat(fresh); }
+  if (!state.chats.some((c) => c.id === state.chatId)) showChat(state.chats.at(-1).id);
+  saveChatIndex(); renderChatBar();
+  return old.length;
+}
+
+function reflectLock() {
+  const on = Boolean(store.cache);
+  $("#lock-state").textContent = on ? "Encrypted: this browser's data opens only with your passphrase." : "Not encrypted: anyone with access to this browser profile can read the stored keys and chats.";
+  $("#lock-now").hidden = !on;
+  $("#lock-off").hidden = !on;
+  $("#lock-on").textContent = on ? "Change the passphrase" : "Encrypt with this passphrase";
+}
+$("#lock-on").addEventListener("click", async () => {
+  const msg = $("#lock-set-msg"), a = $("#lock-new").value, b = $("#lock-new2").value;
+  if (a.length < 12) { msg.textContent = "Use at least 12 characters."; return; }
+  if (a !== b) { msg.textContent = "The two passphrases are not the same."; return; }
+  msg.textContent = "Encrypting…";
+  await store.flush();
+  await store.lock(a);
+  $("#lock-new").value = $("#lock-new2").value = "";
+  msg.textContent = "Done. The page will ask for the passphrase next time it opens.";
+  reflectLock();
+});
+$("#lock-now").addEventListener("click", async () => { await store.flush(); location.reload(); });
+$("#lock-off").addEventListener("click", async () => {
+  if (!confirm("Store this browser's data unencrypted again?")) return;
+  await store.unlockForGood();
+  $("#lock-set-msg").textContent = "The passphrase is removed; data is stored unencrypted.";
+  reflectLock();
+});
+
 // ============================================================================
 // Boot
 // ============================================================================
 function renderAll() { renderSidebar(); renderCredBanner(); if (state.view === "servers") renderServers(); reflectSettings(); }
 loadSettingsForm();
 renderAll();
+purgeOldChats();
+setInterval(purgeOldChats, 3_600_000);
+// A handle for diagnostics and the browser tests (the page is a module, so nothing else is global).
+globalThis.aco = { state, store, maskSecrets, openChat, showView, renderAll, runs };
 showChat(activeChat().id);
 reflectSettings();
 </script>
