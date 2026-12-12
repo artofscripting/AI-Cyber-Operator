@@ -1,0 +1,33 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Files and checksums
+        run: |
+          node tools/csp.mjs --check
+          git archive --format=tar.gz --prefix="ai-cyber-operator-${GITHUB_REF_NAME}/" -o "ai-cyber-operator-${GITHUB_REF_NAME}.tar.gz" HEAD
+          sha256sum standalone.html "ai-cyber-operator-${GITHUB_REF_NAME}.tar.gz" > SHA256SUMS
+          cat SHA256SUMS
+      - name: Provenance attestation
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            standalone.html
+            ai-cyber-operator-*.tar.gz
+      - name: Attach the files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag
+          gh release upload "$GITHUB_REF_NAME" standalone.html ai-cyber-operator-*.tar.gz SHA256SUMS --clobber

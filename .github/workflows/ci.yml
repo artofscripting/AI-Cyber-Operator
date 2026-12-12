@@ -1,0 +1,40 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: The page's Content-Security-Policy matches its script
+        run: node tools/csp.mjs --check
+      - run: npx playwright install --with-deps chromium
+      - name: Browser tests against the mock AI and ssh-terminal
+        run: npx playwright test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-results
+          path: test-results/
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start the image, then check HTTPS and the redirect
+        run: |
+          docker build -t ai-cyber-operator-standalone:ci .
+          docker run -d --name s -p 8443:8443 -p 8080:8080 ai-cyber-operator-standalone:ci
+          for i in $(seq 1 30); do curl -sk https://127.0.0.1:8443/healthz && break; sleep 1; done
+          curl -skf https://127.0.0.1:8443/ | grep -q 'Content-Security-Policy'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/x)" = 308
