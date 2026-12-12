@@ -1,6 +1,6 @@
 # System Forge
 
-A web console for the [ssh-terminal MCP server](http://127.0.0.1:5500/docs). Set your servers up once, then ask Claude in plain language to update them, deploy to them, or work out what is wrong. Claude does the work over SSH while you watch every command and its output.
+A web console for the [ssh-terminal MCP server](https://github.com/artofscripting/ssh-terminal-mcp/releases/). Set your servers up once, then ask Claude in plain language to update them, deploy to them, or work out what is wrong. Claude does the work over SSH while you watch every command and its output.
 
 ## Run it
 
@@ -9,7 +9,7 @@ npm install
 npm start          # http://localhost:5555, also reachable from your network
 ```
 
-The ssh-terminal MCP server must be running (by default at `http://127.0.0.1:5500/mcp`) on the same computer.
+The ssh-terminal MCP server must be running (by default at `http://127.0.0.1:5500/mcp`) on the same computer. Download it from [ssh-terminal-mcp releases](https://github.com/artofscripting/ssh-terminal-mcp/releases/) (there is a Windows installer); once it runs, its docs are at `http://127.0.0.1:5500/docs`.
 
 Settings live in `.env` (copy `.env.example`):
 
@@ -58,6 +58,12 @@ Runs instruct each agent to work on its assigned server, but this is not an enfo
 ## Standalone version
 
 `standalone.html` is the same idea in one file with no backend: it keeps servers in the browser and talks to your AI endpoint and to ssh-terminal directly. The app serves it at `/standalone` (for example `http://localhost:5555/standalone`), behind the same password. Set the AI endpoint and ssh-terminal's URL and token under Settings; both are required. ssh-terminal must allow the page's origin (CORS).
+
+Under Settings → MCP servers you can give the AI other MCP servers' tools as well. A suggestion: [GraphMCP](https://github.com/artofscripting/GraphMCP/releases/) draws charts, diagrams, maps and dashboards as PNG, SVG or interactive HTML, and the chat shows them inline. Like ssh-terminal, it must allow the page's origin (CORS).
+
+Chats are tabs above the transcript. **+ New chat** starts another one, and a chat keeps working while you look at a different one: each has its own connection to ssh-terminal, so a slow command in one does not hold up the others. A tab shows a spinner while its chat works and a dot when it finished in the background. Double-click a tab to rename it; × deletes the chat.
+
+Under the tabs, **Context** shows how many tokens the AI holds for the chat: the count the endpoint reported with its last reply plus an estimate of what was added since (marked ≈), or an estimate alone if the endpoint reports none. Enter the model's context window under Settings to also see how full it is. **Compress** has the AI write a summary and continue from that instead of the full history. **Clear context** makes the AI forget the chat so far. In both cases the transcript stays on screen, dimmed above the line.
 
 ## On a phone
 

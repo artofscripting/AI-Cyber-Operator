@@ -370,6 +370,7 @@ function setMcp(ok, message) {
   const err = $("#mcp-error");
   err.hidden = ok;
   if (!ok) err.textContent = message;
+  $("#mcp-get").hidden = ok;
 }
 
 async function refreshStatus() {
