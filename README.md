@@ -59,6 +59,8 @@ Runs instruct each agent to work on its assigned server, but this is not an enfo
 
 `standalone.html` is the same idea in one file with no backend: it keeps servers in the browser and talks to your AI endpoint and to ssh-terminal directly. The app serves it at `/standalone` (for example `http://localhost:5555/standalone`), behind the same password. Set the AI endpoint and ssh-terminal's URL and token under Settings; both are required. ssh-terminal must allow the page's origin (CORS).
 
+The AI connects to servers by their ssh-terminal profile name, so **Import JSON** also adds the imported servers to ssh-terminal (untick it to keep them in the page only). Profiles are created or updated by name with what is in the file, including the jump host, host key checking, remote shell and vault or environment references that the server console exports. Nothing is ever removed from ssh-terminal, even with "Replace all servers". Servers without a username are not added, since ssh-terminal needs one; the dialog lists any server it could not add and why.
+
 Under Settings → MCP servers you can give the AI other MCP servers' tools as well. A suggestion: [GraphMCP](https://github.com/artofscripting/GraphMCP/releases/) draws charts, diagrams, maps and dashboards as PNG, SVG or interactive HTML, and the chat shows them inline. Like ssh-terminal, it must allow the page's origin (CORS).
 
 Chats are tabs above the transcript. **+ New chat** starts another one, and a chat keeps working while you look at a different one: each has its own connection to ssh-terminal, so a slow command in one does not hold up the others. A tab shows a spinner while its chat works and a dot when it finished in the background. Double-click a tab to rename it; × deletes the chat.

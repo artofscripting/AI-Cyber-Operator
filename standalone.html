@@ -466,7 +466,8 @@
       <label><input type="radio" name="mode" value="replace"><span>Replace all servers</span></label>
     </div>
     <label style="display:flex;gap:9px;align-items:center;margin:4px 0 12px;font-size:13px"><input type="checkbox" id="import-settings" checked><span>Also restore AI endpoint &amp; ssh-terminal settings if the file has them (overwrites your current keys)</span></label>
-    <p id="import-msg" class="hint"></p>
+    <label style="display:flex;gap:9px;align-items:flex-start;margin:4px 0 12px;font-size:13px"><input type="checkbox" id="import-ssh" checked style="margin-top:2px"><span>Also add the servers to ssh-terminal, so the AI can connect to them. A profile with the same name is updated with what is in the file. Nothing is removed from ssh-terminal, even with "Replace all servers".<br><span id="import-ssh-note" class="muted"></span></span></label>
+    <p id="import-msg" class="hint" style="white-space:pre-line"></p>
     <div class="dlg-actions">
       <button type="button" class="btn ghost" id="import-cancel">Cancel</button>
       <button type="submit" class="btn primary">Import</button>
@@ -884,7 +885,15 @@ function exportServers() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 const importDlg = $("#import-dialog"), importForm = $("#import-form");
-function openImport() { importForm.reset(); $("#import-msg").textContent = ""; importDlg.showModal(); }
+function openImport() {
+  importForm.reset();
+  $("#import-msg").textContent = "";
+  $("#import-cancel").textContent = "Cancel";
+  importForm.querySelector('[type="submit"]').disabled = false;
+  const s = state.settings, ready = s.sshUrl && s.sshKey;
+  $("#import-ssh-note").textContent = ready ? "" : "ssh-terminal isn't set up in Settings yet, unless the file restores its settings.";
+  importDlg.showModal();
+}
 $("#import-cancel").addEventListener("click", () => importDlg.close());
 $("#import-file").addEventListener("change", async (e) => { const f = e.target.files[0]; if (f) $("#import-text").value = await f.text(); });
 function applyImportedSettings(s) {
@@ -899,23 +908,86 @@ function applyImportedSettings(s) {
   saveSettings(); resetLinks(); loadSettingsForm(); reflectSettings(); renderChatBar();
   return Object.keys(clean).length;
 }
-importForm.addEventListener("submit", (e) => {
+
+// ---- servers -> ssh-terminal profiles --------------------------------------
+const HOST_KEY_POLICIES = ["accept-new", "ask", "strict", "insecure"];
+const SHELL_KINDS = ["auto", "bash", "sh", "zsh", "powershell", "pwsh", "cmd"];
+const str = (v) => (typeof v === "string" ? v.trim() : v == null ? "" : String(v).trim());
+/** How a server signs in. Files exported by the server console have no authType: work it out. */
+function authTypeOf(r) {
+  if (["agent", "keyPath", "key", "password"].includes(r.authType)) return r.authType;
+  if (str(r.privateKey)) return "key";
+  if (str(r.privateKeyPath) || str(r.keyPath)) return "keyPath";
+  if (str(r.password) || str(r.passwordSecret) || str(r.passwordEnv)) return "password";
+  return "agent";
+}
+/**
+ * The ssh_add_host arguments for one imported server: `c` is the server as this page keeps it, `r`
+ * the record in the file, which may carry settings only ssh-terminal uses (vault and environment
+ * references, jump hosts, host key checking, remote shell), as the server console exports them.
+ */
+function profileArgs(c, r) {
+  const a = { name: c.name, host: c.host, username: c.username, useAgent: c.authType === "agent" };
+  const port = parseInt(c.port, 10);
+  if (port >= 1 && port <= 65535) a.port = port;
+  if (c.description) a.description = c.description;
+  if (c.authType === "password" && c.password) a.password = c.password;
+  if (c.authType === "keyPath" && c.keyPath) a.privateKeyPath = c.keyPath;
+  if (c.authType === "key" && str(c.privateKey)) a.privateKey = str(c.privateKey) + "\n";
+  if ((c.authType === "keyPath" || c.authType === "key") && c.passphrase) a.passphrase = c.passphrase;
+  for (const k of ["passwordSecret", "passwordEnv", "passphraseSecret", "passphraseEnv", "jumpHost"]) if (str(r[k])) a[k] = str(r[k]);
+  if (HOST_KEY_POLICIES.includes(r.hostKeyPolicy)) a.hostKeyPolicy = r.hostKeyPolicy;
+  if (SHELL_KINDS.includes(r.shellKind)) a.shellKind = r.shellKind;
+  return a;
+}
+/**
+ * Add or update each server as an ssh-terminal profile, over a session of its own. Never removes
+ * a profile. Resolves to { added, updated, failed: [{ name, error }] }.
+ */
+async function addToSshTerminal(pairs, onProgress) {
+  const s = state.settings;
+  const client = createMcp("ssh-terminal");
+  await client.connect(s.sshUrl, s.sshKey);
+  let existing = new Set();
+  try { existing = new Set((JSON.parse((await client.callTool("ssh_list_hosts", {})).text).hosts || []).map((x) => x.name)); }
+  catch { /* can't tell new from updated: everything counts as added */ }
+  const out = { added: 0, updated: 0, failed: [] };
+  for (let i = 0; i < pairs.length; i++) {
+    const [c, r] = pairs[i];
+    if (!c.username) out.failed.push({ name: c.name, error: "needs a username" });
+    else {
+      try {
+        const res = await client.callTool("ssh_add_host", profileArgs(c, r));
+        if (res.isError) out.failed.push({ name: c.name, error: (res.text || "refused").slice(0, 200) });
+        else if (existing.has(c.name)) out.updated++;
+        else { out.added++; existing.add(c.name); }
+      } catch (e) { out.failed.push({ name: c.name, error: e.message.slice(0, 200) }); }
+    }
+    onProgress(i + 1, pairs.length);
+  }
+  return out;
+}
+
+importForm.addEventListener("submit", async (e) => {
   e.preventDefault();
+  const msg = $("#import-msg"), submit = importForm.querySelector('[type="submit"]');
   let raw;
   try { raw = JSON.parse($("#import-text").value.trim()); }
-  catch { $("#import-msg").textContent = "That is not valid JSON."; return; }
+  catch { msg.textContent = "That is not valid JSON."; return; }
   const incoming = Array.isArray(raw) ? raw : Array.isArray(raw.servers) ? raw.servers : [];
   const hasSettings = raw && !Array.isArray(raw) && raw.settings && typeof raw.settings === "object";
   // settings
   let settingsNote = "";
-  if (hasSettings && $("#import-settings").checked) { const n = applyImportedSettings(raw.settings); if (n) settingsNote = ` Settings restored.`; }
-  // servers
-  const clean = [];
+  if (hasSettings && $("#import-settings").checked) { const n = applyImportedSettings(raw.settings); if (n) settingsNote = " Settings restored."; }
+  // servers: [as this page keeps it, as it is in the file]
+  const pairs = [];
   for (const r of incoming) {
     if (!r || !r.name || !r.host) continue;
-    clean.push({ name: String(r.name), host: String(r.host), username: r.username ? String(r.username) : "", port: r.port ? String(r.port) : "", authType: r.authType || "agent", keyPath: r.keyPath || "", password: r.password || "", privateKey: r.privateKey || "", passphrase: r.passphrase || "", description: r.description || "", groups: Array.isArray(r.groups) ? r.groups.map(String) : [], tags: Array.isArray(r.tags) ? r.tags.map(String) : [], os: r.os && typeof r.os === "object" ? r.os : undefined });
+    const authType = authTypeOf(r);
+    pairs.push([{ name: String(r.name), host: String(r.host), username: r.username ? String(r.username) : "", port: r.port ? String(r.port) : "", authType, keyPath: str(r.keyPath) || str(r.privateKeyPath), password: r.password || "", privateKey: r.privateKey || "", passphrase: r.passphrase || "", description: r.description || "", groups: Array.isArray(r.groups) ? r.groups.map(String) : [], tags: Array.isArray(r.tags) ? r.tags.map(String) : [], os: r.os && typeof r.os === "object" ? r.os : undefined }, r]);
   }
-  if (!clean.length && !settingsNote) { $("#import-msg").textContent = "Nothing to import — expected servers and/or settings."; return; }
+  const clean = pairs.map(([c]) => c);
+  if (!clean.length && !settingsNote) { msg.textContent = "Nothing to import — expected servers and/or settings."; return; }
   if (clean.length) {
     const mode = importForm.mode.value;
     if (mode === "replace") { state.servers = clean.map((c) => Object.assign({ id: uid() }, c)); state.targets.clear(); }
@@ -925,7 +997,26 @@ importForm.addEventListener("submit", (e) => {
     }
     saveServers(); saveTargets();
   }
-  importDlg.close(); renderAll();
+  renderAll();
+  if (!clean.length || !$("#import-ssh").checked) { importDlg.close(); return; }
+
+  // Then ssh-terminal. The dialog stays open to show how that went.
+  const here = `Imported ${clean.length.toLocaleString()} server${clean.length === 1 ? "" : "s"} into this page.${settingsNote}`;
+  const s = state.settings;
+  $("#import-cancel").textContent = "Close";
+  if (!s.sshUrl || !s.sshKey) { msg.textContent = `${here}\nNot added to ssh-terminal: set its URL and token in Settings (Command execution), then import again.`; return; }
+  submit.disabled = true;
+  msg.textContent = `${here}\nAdding them to ssh-terminal…`;
+  try {
+    const r = await addToSshTerminal(pairs, (n, total) => { msg.textContent = `${here}\nAdding them to ssh-terminal… ${n.toLocaleString()}/${total.toLocaleString()}`; });
+    const done = [r.added && `${r.added.toLocaleString()} added`, r.updated && `${r.updated.toLocaleString()} updated`].filter(Boolean).join(", ") || "none added";
+    const failed = r.failed.length ? `\n${r.failed.length.toLocaleString()} not added:\n${r.failed.slice(0, 8).map((f) => `• ${f.name}: ${f.error}`).join("\n")}${r.failed.length > 8 ? `\n…and ${(r.failed.length - 8).toLocaleString()} more` : ""}` : "";
+    msg.textContent = `${here}\nssh-terminal: ${done}.${failed}`;
+  } catch (err) {
+    msg.textContent = `${here}\nCould not add them to ssh-terminal: ${err.message}. Check Command execution in Settings, then import again.`;
+  } finally {
+    submit.disabled = false;
+  }
 }, false);
 $("#srv-export").addEventListener("click", exportServers);
 $("#srv-import").addEventListener("click", openImport);
