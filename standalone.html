@@ -20,11 +20,11 @@
     * a CORS enabled gateway/proxy: LiteLLM proxy, OpenRouter, your own worker
   Anthropic mode also sends the  anthropic-dangerous-direct-browser-access  header.
 
-  Notes: settings, servers and chats are stored only in this browser
-  (localStorage). Exports contain EVERYTHING in clear text - host passwords,
-  private keys and passphrases, plus the AI endpoint key and the ssh-terminal
-  bearer token - so treat exported JSON files as secrets and store them
-  securely. Import can restore the settings as well as the servers.
+  Notes: server credentials (passwords, private keys, passphrases) are never
+  kept in the browser: they go straight to ssh-terminal, which holds them.
+  Settings, the server list (names, addresses, groups, tags) and chats are
+  kept in this browser (localStorage), encrypted when a passphrase lock is on.
+  Exports contain no credentials and no keys.
   ============================================================================
 -->
 <html lang="en">
@@ -79,6 +79,7 @@
   .row .minus:hover:not(:disabled) { border-color: var(--err); color: var(--err); }
   .row .minus:disabled { opacity: 0.25; cursor: default; }
   .side-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin: 0 0 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); font-size: 12.5px; }
+  .cred { background: color-mix(in srgb, var(--err) 12%, transparent); border-color: color-mix(in srgb, var(--err) 45%, var(--line)); }
   .side-bar.sel { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
   .side-bar .grow { flex: 1; min-width: 0; }
   #side-matchbar .grow { flex-basis: 100%; }
@@ -274,6 +275,7 @@
           <h2 id="servers-h">Servers</h2>
           <button class="btn small" type="button" id="add-server">Add</button>
         </div>
+        <div id="cred-banner" class="side-bar cred" hidden></div>
         <div id="side-selbar" class="side-bar sel" hidden></div>
         <input id="side-search" class="side-search" type="search" placeholder="Find a server, tag or group…" spellcheck="false" hidden>
         <div id="side-matchbar" class="side-bar" hidden></div>
@@ -337,10 +339,13 @@
         <select id="srv-tag"><option value="">All tags</option></select>
         <span id="srv-count" class="hint"></span>
         <span class="grow"></span>
+        <button id="srv-sync" class="btn small" type="button" title="Add the server profiles ssh-terminal already has to this list">Load from ssh-terminal</button>
         <button id="srv-export" class="btn small" type="button">Export JSON</button>
         <button id="srv-import" class="btn small" type="button">Import JSON</button>
         <button id="srv-add" class="btn small primary" type="button">Add server</button>
       </div>
+      <div id="srv-cred-banner" class="bar cred" hidden></div>
+      <div id="srv-sync-msg" class="bar" hidden></div>
       <div id="srv-selbar" class="bar tinted" hidden></div>
       <div class="srv-grid srv-head">
         <input id="srv-all" type="checkbox" aria-label="Select all shown">
@@ -407,7 +412,7 @@
 
         <div class="card">
           <h3>Backup &amp; restore</h3>
-          <p class="note">Your servers, groups, tags and settings live in this browser. Export writes a JSON file you can keep or move to another browser; import reads it back. <strong>Exports include everything in clear text — host passwords, private keys and passphrases, plus your AI endpoint key and ssh-terminal bearer token.</strong> Treat the file as a secret and store it securely.</p>
+          <p class="note">Your servers, groups, tags and settings live in this browser. Export writes a JSON file you can keep or move to another browser; import reads it back. Exports contain no server credentials (ssh-terminal keeps those) and no keys or tokens: enter those again after importing into another browser.</p>
           <div class="actions">
             <button id="set-export" class="btn" type="button">Export servers to JSON</button>
             <button id="set-import" class="btn" type="button">Import from JSON</button>
@@ -438,10 +443,10 @@
       </select>
     </label>
     <label class="field" data-auth="keyPath"><span>Key file path</span><input name="keyPath" placeholder="~/.ssh/id_ed25519" spellcheck="false"></label>
-    <label class="field" data-auth="password"><span>Password</span><input name="password" type="password" autocomplete="new-password"></label>
+    <label class="field" data-auth="password"><span>Password</span><input name="password" type="password" autocomplete="new-password" placeholder="Sent to ssh-terminal, not kept here"></label>
     <label class="field" data-auth="key"><span>Private key</span><textarea name="privateKey" rows="4" spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></label>
     <label class="field" data-auth="keyPath key"><span>Key passphrase <em class="muted">(if the key has one)</em></span><input name="passphrase" type="password" autocomplete="new-password"></label>
-    <p class="hint" style="margin:-6px 0 10px">Secrets are stored in this browser and are included when you export. Keep exported files safe.</p>
+    <p class="hint" style="margin:-6px 0 10px">Passwords, keys and passphrases go straight to ssh-terminal, which keeps them; this browser never stores them. When editing, leave them blank to keep what ssh-terminal has.</p>
     <div class="grid2">
       <label class="field"><span>Groups <em class="muted">(comma separated)</em></span><input name="groups" placeholder="web, production" spellcheck="false"></label>
       <label class="field"><span>Tags <em class="muted">(comma separated)</em></span><input name="tags" placeholder="prod, pci" spellcheck="false"></label>
@@ -466,7 +471,7 @@
       <label><input type="radio" name="mode" value="merge" checked><span>Merge servers (update by name)</span></label>
       <label><input type="radio" name="mode" value="replace"><span>Replace all servers</span></label>
     </div>
-    <label style="display:flex;gap:9px;align-items:center;margin:4px 0 12px;font-size:13px"><input type="checkbox" id="import-settings" checked><span>Also restore AI endpoint &amp; ssh-terminal settings if the file has them (overwrites your current keys)</span></label>
+    <label style="display:flex;gap:9px;align-items:center;margin:4px 0 12px;font-size:13px"><input type="checkbox" id="import-settings" checked><span>Also restore the AI endpoint and ssh-terminal settings if the file has them (keys are not in exports; the ones set here stay)</span></label>
     <label style="display:flex;gap:9px;align-items:flex-start;margin:4px 0 12px;font-size:13px"><input type="checkbox" id="import-ssh" checked style="margin-top:2px"><span>Also add the servers to ssh-terminal, so the AI can connect to them. A profile with the same name is updated with what is in the file. Nothing is removed from ssh-terminal, even with "Replace all servers".<br><span id="import-ssh-note" class="muted"></span></span></label>
     <p id="import-msg" class="hint" style="white-space:pre-line"></p>
     <div class="dlg-actions">
@@ -572,6 +577,10 @@ const activeChat = () => state.chats.find((c) => c.id === state.chatId) || state
 const isRunning = (chat) => runs.has(chat.id);
 
 // ---- helpers ---------------------------------------------------------------
+/** Credential fields: never kept in this browser (ssh-terminal holds them). */
+const SECRET_FIELDS = ["password", "privateKey", "passphrase"];
+const hasSecrets = (s) => SECRET_FIELDS.some((k) => typeof s[k] === "string" && s[k]);
+const withoutSecrets = (s) => { const out = { ...s }; for (const k of SECRET_FIELDS) delete out[k]; return out; };
 const authLabel = (s) => ({ agent: "ssh agent", keyPath: "key file", key: "pasted key", password: "password" }[s.authType] || "—");
 const addr = (s) => `${s.username ? s.username + "@" : ""}${s.host}${s.port && String(s.port) !== "22" ? ":" + s.port : ""}`;
 // The model is told to connect with ssh_connect {profile:"<name>"}, but it sometimes passes a
@@ -866,25 +875,41 @@ function openServerDialog(s) {
   form.reset();
   $("#dlg-title").textContent = s ? "Edit server" : "Add server";
   $("#dlg-error").hidden = true;
-  if (s) { form.name.value = s.name; form.host.value = s.host; form.username.value = s.username || ""; form.port.value = s.port || ""; form.authType.value = s.authType || "agent"; form.keyPath.value = s.keyPath || ""; form.password.value = s.password || ""; form.privateKey.value = s.privateKey || ""; form.passphrase.value = s.passphrase || ""; form.groups.value = s.groups.join(", "); form.tags.value = s.tags.join(", "); form.description.value = s.description || ""; }
+  if (s) { form.name.value = s.name; form.host.value = s.host; form.username.value = s.username || ""; form.port.value = s.port || ""; form.authType.value = s.authType || "agent"; form.keyPath.value = s.keyPath || ""; form.groups.value = s.groups.join(", "); form.tags.value = s.tags.join(", "); form.description.value = s.description || ""; }
   else form.authType.value = "agent";
   syncAuthFields();
   dlg.showModal();
 }
 $("#dlg-cancel").addEventListener("click", () => dlg.close());
-form.addEventListener("submit", (e) => {
+form.addEventListener("submit", async (e) => {
   e.preventDefault();
+  const fail = (text) => { $("#dlg-error").hidden = false; $("#dlg-error").textContent = text; };
   const list = (v) => v.split(",").map((x) => x.trim()).filter(Boolean);
   const name = form.name.value.trim(), host = form.host.value.trim();
-  if (!name || !host) { $("#dlg-error").hidden = false; $("#dlg-error").textContent = "Name and host are required."; return; }
-  if (state.servers.some((o) => o.name === name && o.id !== editingId)) { $("#dlg-error").hidden = false; $("#dlg-error").textContent = "A server with that name already exists."; return; }
+  if (!name || !host) return fail("Name and host are required.");
+  if (state.servers.some((o) => o.name === name && o.id !== editingId)) return fail("A server with that name already exists.");
   const auth = form.authType.value;
-  const data = { name, host, username: form.username.value.trim(), port: form.port.value.trim(), authType: auth, keyPath: form.keyPath.value.trim(), description: form.description.value.trim(), groups: list(form.groups.value), tags: list(form.tags.value),
-    // keep only the secret(s) the chosen sign-in method uses
-    password: auth === "password" ? form.password.value : "",
-    privateKey: auth === "key" ? form.privateKey.value : "",
-    passphrase: (auth === "key" || auth === "keyPath") ? form.passphrase.value : "" };
-  if (editingId) { const s = state.servers.find((o) => o.id === editingId); Object.assign(s, data); }
+  const data = { name, host, username: form.username.value.trim(), port: form.port.value.trim(), authType: auth, keyPath: form.keyPath.value.trim(), description: form.description.value.trim(), groups: list(form.groups.value), tags: list(form.tags.value) };
+  // The credentials of the chosen sign-in method: for ssh-terminal only, never kept here.
+  const secrets = { password: auth === "password" ? form.password.value : "", privateKey: auth === "key" ? form.privateKey.value : "", passphrase: auth === "key" || auth === "keyPath" ? form.passphrase.value : "" };
+  const st = state.settings, sshReady = st.sshUrl && st.sshKey;
+  if (!sshReady && hasSecrets(secrets)) return fail("Set up ssh-terminal in Settings (Command execution) first: it keeps server passwords and keys, this browser does not.");
+  if (sshReady) {
+    if (!data.username) return fail("ssh-terminal needs a username.");
+    const button = form.querySelector('[type="submit"]');
+    button.disabled = true;
+    try {
+      const client = createMcp("ssh-terminal");
+      await client.connect(st.sshUrl, st.sshKey);
+      const res = await client.callTool("ssh_add_host", profileArgs({ ...data, ...secrets }, {}));
+      if (res.isError) return fail(`ssh-terminal did not save it: ${(res.text || "refused").slice(0, 200)}`);
+    } catch (err) {
+      return fail(`Could not reach ssh-terminal: ${err.message}`);
+    } finally {
+      button.disabled = false;
+    }
+  }
+  if (editingId) { const s = state.servers.find((o) => o.id === editingId); Object.assign(s, withoutSecrets(data)); for (const k of SECRET_FIELDS) delete s[k]; }
   else state.servers.push(Object.assign({ id: uid() }, data));
   saveServers(); dlg.close(); renderAll();
 });
@@ -895,12 +920,74 @@ function removeServer(id) {
   saveServers(); saveTargets(); renderAll();
 }
 
+// ---- credentials left in this browser by earlier versions ----------------------
+/** Servers that still carry a password, key or passphrase from before credentials moved to ssh-terminal. */
+function renderCredBanner() {
+  const left = state.servers.filter(hasSecrets);
+  for (const box of [$("#cred-banner"), $("#srv-cred-banner")]) {
+    box.hidden = left.length === 0;
+    if (!left.length) continue;
+    box.replaceChildren(
+      h("span", { class: "grow" }, h("strong", { text: left.length.toLocaleString() }), ` server${left.length === 1 ? " has" : "s have"} a password or key saved in this browser by an earlier version. ssh-terminal should keep them instead.`),
+      h("button", { class: "btn small primary", type: "button", onclick: moveCredentials }, "Move to ssh-terminal"),
+      h("button", { class: "btn small danger", type: "button", onclick: dropCredentials }, "Delete from this browser"));
+  }
+}
+async function moveCredentials() {
+  const st = state.settings;
+  if (!st.sshUrl || !st.sshKey) { alert("Set up ssh-terminal in Settings (Command execution) first."); showView("settings"); return; }
+  const left = state.servers.filter(hasSecrets);
+  try {
+    const r = await addToSshTerminal(left.map((s) => [withoutSecrets(s), s]), () => {});
+    const failed = new Set(r.failed.map((f) => f.name));
+    for (const s of left) if (!failed.has(s.name)) for (const k of SECRET_FIELDS) delete s[k];
+    saveServers(); renderAll();
+    alert(`Moved the credentials of ${(left.length - failed.size).toLocaleString()} server${left.length - failed.size === 1 ? "" : "s"} to ssh-terminal and deleted them from this browser.${failed.size ? `\n\nNot moved (still here): ${r.failed.slice(0, 8).map((f) => `${f.name}: ${f.error}`).join("; ")}` : ""}`);
+  } catch (err) {
+    alert(`Could not reach ssh-terminal: ${err.message}`);
+  }
+}
+function dropCredentials() {
+  if (!confirm("Delete every server password, private key and passphrase saved in this browser? ssh-terminal keeps its own copies; servers it does not have will need them entered again.")) return;
+  for (const s of state.servers) for (const k of SECRET_FIELDS) delete s[k];
+  saveServers(); renderAll();
+}
+
+/** Add the profiles ssh-terminal already has (names, addresses, sign-in method) to the list here. */
+$("#srv-sync").addEventListener("click", async () => {
+  const st = state.settings, msg = $("#srv-sync-msg");
+  msg.hidden = false;
+  if (!st.sshUrl || !st.sshKey) { msg.textContent = "Set up ssh-terminal in Settings (Command execution) first."; return; }
+  msg.textContent = "Reading ssh-terminal's profiles…";
+  try {
+    const client = createMcp("ssh-terminal");
+    await client.connect(st.sshUrl, st.sshKey);
+    const res = await client.callTool("ssh_list_hosts", {});
+    if (res.isError) throw new Error(res.text || "refused");
+    const hosts = JSON.parse(res.text).hosts || [];
+    const byName = new Map(state.servers.map((x) => [x.name, x]));
+    let added = 0, updated = 0;
+    for (const p of hosts) {
+      const authType = p.useAgent ? "agent" : p.privateKeyPath || p.hasPrivateKeyPath ? "keyPath" : p.hasPrivateKey ? "key" : p.hasPassword || p.passwordSecret || p.passwordEnv ? "password" : "agent";
+      const fields = { host: String(p.host ?? ""), port: p.port ? String(p.port) : "", username: p.username ? String(p.username) : "", authType, keyPath: p.privateKeyPath || "", description: p.description || "" };
+      const known = byName.get(p.name);
+      if (known) { Object.assign(known, fields); updated++; }
+      else { state.servers.push({ id: uid(), name: p.name, ...fields, groups: [], tags: [] }); added++; }
+    }
+    saveServers(); renderAll();
+    msg.textContent = `ssh-terminal has ${hosts.length.toLocaleString()} profiles: ${added.toLocaleString()} added here, ${updated.toLocaleString()} updated.`;
+  } catch (err) {
+    msg.textContent = `Could not read ssh-terminal's profiles: ${err.message}`;
+  }
+});
+
 // ---- export / import -------------------------------------------------------
 function exportServers() {
   const payload = {
     type: "ai-cyber-operator", version: 1, exportedAt: new Date().toISOString(),
-    settings: { ...state.settings }, // AI endpoint + ssh-terminal (MCP) settings, including keys/tokens
-    servers: state.servers.map(({ id, ...rest }) => rest),
+    // Settings without keys or tokens, servers without credentials (ssh-terminal keeps those).
+    settings: { ...state.settings, key: "", sshKey: "", mcpServers: (state.settings.mcpServers || []).map((m) => ({ ...m, key: "" })) },
+    servers: state.servers.map(({ id, ...rest }) => withoutSecrets(rest)),
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -923,11 +1010,16 @@ $("#import-file").addEventListener("change", async (e) => { const f = e.target.f
 function applyImportedSettings(s) {
   const clean = {};
   if (s.provider === "anthropic" || s.provider === "openai") clean.provider = s.provider;
-  for (const k of ["url", "key", "model", "sshUrl", "sshKey"]) if (typeof s[k] === "string") clean[k] = s[k];
+  for (const k of ["url", "model", "sshUrl"]) if (typeof s[k] === "string") clean[k] = s[k];
+  // Exports carry no keys: an empty one keeps the key this browser already has.
+  for (const k of ["key", "sshKey"]) if (typeof s[k] === "string" && s[k]) clean[k] = s[k];
   if (s.maxTokens != null && Number.isFinite(parseInt(s.maxTokens, 10))) clean.maxTokens = Math.max(1, parseInt(s.maxTokens, 10));
   if (s.ctxWindow != null && Number.isFinite(parseInt(s.ctxWindow, 10))) clean.ctxWindow = Math.max(0, parseInt(s.ctxWindow, 10));
   if (typeof s.autoRun === "boolean") clean.autoRun = s.autoRun;
-  if (Array.isArray(s.mcpServers)) clean.mcpServers = s.mcpServers.filter((m) => m && typeof m.url === "string").map((m) => ({ id: m.id || uid(), name: String(m.name || ""), url: String(m.url), key: typeof m.key === "string" ? m.key : "", enabled: m.enabled !== false, lazy: m.lazy !== false }));
+  if (Array.isArray(s.mcpServers)) {
+    const known = new Map((state.settings.mcpServers || []).map((m) => [m.url, m.key]));
+    clean.mcpServers = s.mcpServers.filter((m) => m && typeof m.url === "string").map((m) => ({ id: m.id || uid(), name: String(m.name || ""), url: String(m.url), key: typeof m.key === "string" && m.key ? m.key : known.get(String(m.url)) || "", enabled: m.enabled !== false, lazy: m.lazy !== false }));
+  }
   Object.assign(state.settings, clean);
   saveSettings(); resetLinks(); loadSettingsForm(); reflectSettings(); renderChatBar();
   return Object.keys(clean).length;
@@ -955,10 +1047,12 @@ function profileArgs(c, r) {
   const port = parseInt(c.port, 10);
   if (port >= 1 && port <= 65535) a.port = port;
   if (c.description) a.description = c.description;
-  if (c.authType === "password" && c.password) a.password = c.password;
+  // Credentials come from the form or the imported file; they go to ssh-terminal and nowhere else.
+  const password = c.password || r.password, privateKey = str(c.privateKey || r.privateKey), passphrase = c.passphrase || r.passphrase;
+  if (c.authType === "password" && password) a.password = password;
   if (c.authType === "keyPath" && c.keyPath) a.privateKeyPath = c.keyPath;
-  if (c.authType === "key" && str(c.privateKey)) a.privateKey = str(c.privateKey) + "\n";
-  if ((c.authType === "keyPath" || c.authType === "key") && c.passphrase) a.passphrase = c.passphrase;
+  if (c.authType === "key" && privateKey) a.privateKey = privateKey + "\n";
+  if ((c.authType === "keyPath" || c.authType === "key") && passphrase) a.passphrase = passphrase;
   for (const k of ["passwordSecret", "passwordEnv", "passphraseSecret", "passphraseEnv", "jumpHost"]) if (str(r[k])) a[k] = str(r[k]);
   if (HOST_KEY_POLICIES.includes(r.hostKeyPolicy)) a.hostKeyPolicy = r.hostKeyPolicy;
   if (SHELL_KINDS.includes(r.shellKind)) a.shellKind = r.shellKind;
@@ -1008,7 +1102,7 @@ importForm.addEventListener("submit", async (e) => {
   for (const r of incoming) {
     if (!r || !r.name || !r.host) continue;
     const authType = authTypeOf(r);
-    pairs.push([{ name: String(r.name), host: String(r.host), username: r.username ? String(r.username) : "", port: r.port ? String(r.port) : "", authType, keyPath: str(r.keyPath) || str(r.privateKeyPath), password: r.password || "", privateKey: r.privateKey || "", passphrase: r.passphrase || "", description: r.description || "", groups: Array.isArray(r.groups) ? r.groups.map(String) : [], tags: Array.isArray(r.tags) ? r.tags.map(String) : [], os: r.os && typeof r.os === "object" ? r.os : undefined }, r]);
+    pairs.push([{ name: String(r.name), host: String(r.host), username: r.username ? String(r.username) : "", port: r.port ? String(r.port) : "", authType, keyPath: str(r.keyPath) || str(r.privateKeyPath), description: r.description || "", groups: Array.isArray(r.groups) ? r.groups.map(String) : [], tags: Array.isArray(r.tags) ? r.tags.map(String) : [], os: r.os && typeof r.os === "object" ? r.os : undefined }, r]);
   }
   const clean = pairs.map(([c]) => c);
   if (!clean.length && !settingsNote) { msg.textContent = "Nothing to import — expected servers and/or settings."; return; }
@@ -1022,7 +1116,14 @@ importForm.addEventListener("submit", async (e) => {
     saveServers(); saveTargets();
   }
   renderAll();
-  if (!clean.length || !$("#import-ssh").checked) { importDlg.close(); return; }
+  const withCredentials = incoming.filter((r) => r && hasSecrets(r)).length;
+  const dropped = withCredentials ? `\n${withCredentials.toLocaleString()} server${withCredentials === 1 ? "" : "s"} in the file had credentials. This page does not keep credentials; only ssh-terminal does.` : "";
+  if (!clean.length || !$("#import-ssh").checked) {
+    if (!dropped) { importDlg.close(); return; }
+    $("#import-cancel").textContent = "Close";
+    msg.textContent = `Imported ${clean.length.toLocaleString()} servers into this page.${dropped} Import again with "Also add the servers to ssh-terminal" ticked to keep them.`;
+    return;
+  }
 
   // Then ssh-terminal. The dialog stays open to show how that went.
   const here = `Imported ${clean.length.toLocaleString()} server${clean.length === 1 ? "" : "s"} into this page.${settingsNote}`;
@@ -2036,7 +2137,7 @@ $("#ctx-clear").addEventListener("click", () => clearContext(activeChat()));
 // ============================================================================
 // Boot
 // ============================================================================
-function renderAll() { renderSidebar(); if (state.view === "servers") renderServers(); reflectSettings(); }
+function renderAll() { renderSidebar(); renderCredBanner(); if (state.view === "servers") renderServers(); reflectSettings(); }
 loadSettingsForm();
 renderAll();
 showChat(activeChat().id);
