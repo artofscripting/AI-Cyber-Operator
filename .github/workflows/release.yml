@@ -20,7 +20,7 @@ jobs:
           sha256sum standalone.html "ai-cyber-operator-${GITHUB_REF_NAME}.tar.gz" > SHA256SUMS
           cat SHA256SUMS
       - name: Provenance attestation
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             standalone.html
