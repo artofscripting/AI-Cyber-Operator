@@ -1,0 +1,601 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#16181b" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#faf9f6" media="(prefers-color-scheme: light)">
+  <title>System Forge</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23d9714a'/%3E%3Cpath d='M9 11l6 5-6 5M17 21h7' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/vendor/xterm/css/xterm.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <div id="scrim" hidden></div>
+    <aside id="sidebar" aria-label="Servers and chats">
+      <header class="brand">
+        <span class="logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="28" height="28"><rect width="32" height="32" rx="7" fill="var(--accent)"/><path d="M9 11l6 5-6 5M17 21h7" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <div>
+          <h1>System Forge</h1>
+          <p id="mcp-status" class="status-line"><span class="dot"></span><span class="label">Connecting…</span></p>
+        </div>
+        <button id="sidebar-close" class="icon-btn only-narrow" type="button" aria-label="Close panel">✕</button>
+      </header>
+
+      <div class="side-scroll">
+        <section aria-labelledby="servers-h">
+          <div class="section-head">
+            <h2 id="servers-h">Servers</h2>
+            <span class="head-actions">
+              <button id="import-servers" class="btn small ghost" type="button" hidden title="Import hosts from ~/.ssh/config">Import</button>
+              <button id="add-server" class="btn small" type="button">Add server</button>
+            </span>
+          </div>
+          <input id="side-search" class="side-search" type="search" placeholder="Find a server, tag or group…" aria-label="Find a server" spellcheck="false" hidden>
+          <ul id="group-list" class="rows"></ul>
+          <ul id="server-list" class="cards"></ul>
+          <button id="browse-servers" class="link-btn browse" type="button" hidden></button>
+          <p id="side-search-empty" class="hint" hidden></p>
+          <p id="server-empty" class="hint" hidden>No servers yet. Add one, then tell Claude what to do on it.</p>
+          <p id="mcp-error" class="hint error" hidden></p>
+        </section>
+
+        <section aria-labelledby="conns-h" id="conn-section" hidden>
+          <div class="section-head"><h2 id="conns-h">Open connections</h2></div>
+          <ul id="conn-list" class="cards"></ul>
+        </section>
+
+        <section aria-labelledby="chats-h">
+          <div class="section-head">
+            <h2 id="chats-h">Chats</h2>
+            <button id="new-chat" class="btn small" type="button">New chat</button>
+          </div>
+          <ul id="chat-list" class="rows"></ul>
+        </section>
+      </div>
+
+      <footer class="side-foot">
+        <span id="model-line"></span>
+        <a href="http://127.0.0.1:5500/docs" target="_blank" rel="noopener">ssh-terminal docs</a>
+      </footer>
+    </aside>
+
+    <main id="main">
+      <header id="main-head">
+        <button id="sidebar-open" class="icon-btn only-narrow" type="button" aria-label="Servers and chats">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+        <h2 id="head-title" class="only-narrow"></h2>
+        <nav id="views" aria-label="Sections">
+          <button type="button" data-view="chat" class="active">Chat</button>
+          <button type="button" data-view="servers">Servers</button>
+          <button type="button" data-view="runs">Runs<span id="runs-badge" class="nav-badge" hidden></span></button>
+          <button type="button" data-view="terminal">Terminal</button>
+          <button type="button" data-view="recordings" hidden>Recordings</button>
+          <button type="button" data-view="security" hidden>Security</button>
+        </nav>
+        <div id="chat-controls">
+          <h2 id="chat-title">New chat</h2>
+          <span id="usage" class="usage" title="Tokens used in this chat"></span>
+          <label class="switch" title="When on, Claude looks around first and proposes a plan for you to approve. Nothing changes until you approve it; until then, commands that look like changes wait for your click.">
+            <input type="checkbox" id="plan-toggle">
+            <span class="track" aria-hidden="true"></span>
+            <span>Plan first</span>
+          </label>
+          <label class="switch" title="When on, Claude waits for your click before running a command or changing a file. Commands the safety guard flags, and host-key decisions, always wait for you.">
+            <input type="checkbox" id="approval-toggle">
+            <span class="track" aria-hidden="true"></span>
+            <span>Ask before changes</span>
+          </label>
+          <label class="switch" title="When on, Claude may reboot a server in this chat without stopping to ask you. Off by default. The safety guard still holds back other destructive commands, and host-key decisions still wait for you.">
+            <input type="checkbox" id="reboot-toggle" aria-label="Allow reboots without asking">
+            <span class="track" aria-hidden="true"></span>
+            <span>Allow reboots</span>
+          </label>
+          <p class="options-note only-narrow">These apply to this chat. Plan first: Claude shows you a plan before changing anything. Ask before changes: you approve every command and file change.</p>
+        </div>
+        <button id="options-open" class="options-btn only-narrow" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="chat-controls">
+          <span id="options-modes"></span>
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="10" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          <span class="sr-only">Chat options</span>
+        </button>
+      </header>
+
+      <!-- Chat ------------------------------------------------------------------------------- -->
+      <section id="view-chat" class="view">
+        <div id="chat-run-banner" class="run-banner" hidden></div>
+        <div id="feed" aria-live="polite">
+          <div id="feed-inner"></div>
+        </div>
+        <form id="composer" autocomplete="off">
+          <div id="pending-bar" class="pending-bar" hidden aria-live="polite"></div>
+          <div id="targets" class="targets"></div>
+          <div class="input-row">
+            <textarea id="prompt" rows="1" placeholder="Tell Claude what to do on your servers…" aria-label="Message to Claude"></textarea>
+            <button id="run-each" class="btn" type="button" hidden title="Give every selected server its own Claude agent and run them side by side">Run on each…</button>
+            <button id="send" class="btn primary" type="submit">Send</button>
+            <button id="stop" class="btn danger" type="button" hidden>Stop</button>
+          </div>
+          <div id="quick" class="quick"></div>
+        </form>
+      </section>
+
+      <!-- Servers ---------------------------------------------------------------------------- -->
+      <section id="view-servers" class="view" hidden>
+        <div class="bar">
+          <input id="srv-search" type="search" placeholder="Search servers or tags…" aria-label="Search servers" spellcheck="false">
+          <select id="srv-group" aria-label="Group"></select>
+          <select id="srv-tag" aria-label="Tag"><option value="">All tags</option></select>
+          <select id="srv-status" aria-label="Status">
+            <option value="">Any status</option>
+            <option value="connected">Connected now</option>
+            <option value="ok">Last test passed</option>
+            <option value="failed">Last test failed</option>
+            <option value="untested">Never tested</option>
+          </select>
+          <span id="srv-count" class="hint"></span>
+          <span class="grow"></span>
+          <button id="srv-export" class="btn small ghost" type="button" title="Download every server as JSON, with credentials">Export</button>
+          <button id="srv-import" class="btn small ghost" type="button" title="Create or update servers from a JSON export">Import</button>
+          <button id="srv-bulk-add" class="btn small" type="button">Add many</button>
+          <button id="srv-new-group" class="btn small" type="button">New group</button>
+        </div>
+        <div id="srv-groupbar" class="bar tinted" hidden></div>
+        <div id="srv-selbar" class="bar tinted" hidden></div>
+        <div class="srv-grid srv-head">
+          <input id="srv-all" type="checkbox" aria-label="Select all shown">
+          <button type="button" data-sort="name">Name</button>
+          <button type="button" data-sort="address">Address</button>
+          <span>Groups</span>
+          <span>Tags</span>
+          <span>Sign-in</span>
+          <span>Status</span>
+          <span></span>
+        </div>
+        <div id="srv-list" class="vlist"></div>
+        <div id="srv-empty" class="panel-empty" hidden></div>
+      </section>
+
+      <!-- Runs ------------------------------------------------------------------------------- -->
+      <section id="view-runs" class="view" hidden>
+        <div class="split">
+          <div class="split-list">
+            <div class="section-head">
+              <h2>Runs</h2>
+              <button id="run-new" class="btn small" type="button">New run</button>
+            </div>
+            <ul id="run-list" class="rows"></ul>
+            <p id="run-empty" class="hint" hidden>A run gives every server in a group its own Claude agent and carries out one task on all of them side by side.</p>
+          </div>
+          <div class="split-main">
+            <button id="run-back" class="back-btn only-narrow" type="button">‹ All runs</button>
+            <div id="run-head" class="run-head"></div>
+            <div id="run-banner" class="run-banner" hidden></div>
+            <div id="run-approvals" class="run-approvals" hidden></div>
+            <div id="run-filters" class="bar"></div>
+            <div id="run-targets" class="vlist"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Terminal --------------------------------------------------------------------------- -->
+      <section id="view-terminal" class="view" hidden>
+        <div class="term-bar">
+          <div id="term-tabs" class="term-tabs" role="tablist"></div>
+          <div class="menu-wrap">
+            <button id="term-new" class="btn small" type="button" aria-haspopup="true">New shell</button>
+            <ul id="term-new-menu" class="menu" hidden></ul>
+          </div>
+        </div>
+        <div id="term-stage" class="term-stage"></div>
+        <div id="term-keys" class="term-keys" hidden role="toolbar" aria-label="Terminal keys"></div>
+        <div id="term-empty" class="panel-empty"></div>
+        <footer id="term-foot" class="term-foot" hidden>
+          <span id="term-status" class="status-line"><span class="dot"></span><span class="label"></span></span>
+          <span class="grow"></span>
+          <button id="term-interrupt" class="btn small" type="button" title="Send Ctrl-C to the shell">Ctrl-C</button>
+          <span id="term-close-slot"></span>
+        </footer>
+      </section>
+
+      <!-- Recordings ------------------------------------------------------------------------- -->
+      <section id="view-recordings" class="view" hidden>
+        <div class="split">
+          <div class="split-list">
+            <div class="section-head">
+              <h2>Shell recordings</h2>
+              <button id="rec-refresh" class="btn small ghost" type="button">Refresh</button>
+            </div>
+            <ul id="rec-list" class="rows"></ul>
+            <p id="rec-empty" class="hint" hidden>No recordings yet. ssh-terminal records every shell it opens.</p>
+          </div>
+          <div class="split-main">
+            <button id="rec-back" class="back-btn only-narrow" type="button">‹ All recordings</button>
+            <div id="rec-head" class="rec-head"></div>
+            <pre id="rec-body" class="term rec-body"></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- Security --------------------------------------------------------------------------- -->
+      <section id="view-security" class="view" hidden>
+        <div class="page">
+          <article id="card-safety" class="card" hidden>
+            <header>
+              <h3>Destructive-command guard</h3>
+              <label class="switch">
+                <input type="checkbox" id="safety-enabled">
+                <span class="track" aria-hidden="true"></span>
+                <span id="safety-state">On</span>
+              </label>
+            </header>
+            <p class="card-note">ssh-terminal holds back commands that look destructive (<code>rm -rf</code>, <code>reboot</code>, disk and firewall wipes) until they are confirmed. When Claude confirms one, this console stops and asks you first. Commands you type in the Terminal are not held back.</p>
+            <div class="grid two">
+              <label class="field">
+                <span>Never hold back <em>(one phrase per line)</em></span>
+                <textarea id="safety-allow" rows="4" spellcheck="false" placeholder="docker system prune"></textarea>
+              </label>
+              <label class="field">
+                <span>Always hold back <em>(one phrase per line)</em></span>
+                <textarea id="safety-deny" rows="4" spellcheck="false" placeholder="DROP DATABASE"></textarea>
+              </label>
+            </div>
+            <div class="card-actions">
+              <span id="safety-msg" class="hint"></span>
+              <button id="safety-save" class="btn" type="button">Save guard settings</button>
+            </div>
+          </article>
+
+          <article id="card-hostkeys" class="card" hidden>
+            <header><h3>Trusted host keys</h3></header>
+            <p class="card-note">A server's host key proves you are talking to the same machine as last time. ssh-terminal pins the key on first connect; each server's checking rule is set in its profile under Advanced.</p>
+            <div class="table-wrap"><table id="hostkey-table" class="data"></table></div>
+            <details class="inline-form">
+              <summary>Trust a key by hand</summary>
+              <form id="hostkey-form" class="grid three" autocomplete="off">
+                <label class="field"><span>Host</span><input name="host" required placeholder="10.0.0.5" spellcheck="false"></label>
+                <label class="field"><span>Port</span><input name="port" type="number" min="1" max="65535" placeholder="22"></label>
+                <label class="field"><span>SHA256 fingerprint</span><input name="fingerprint" required placeholder="SHA256:…" spellcheck="false"></label>
+                <div class="card-actions span-all"><span id="hostkey-msg" class="hint"></span><button class="btn" type="submit">Trust this key</button></div>
+              </form>
+            </details>
+          </article>
+
+          <article id="card-secrets" class="card" hidden>
+            <header><h3>Secret vault</h3></header>
+            <p class="card-note">Passwords and key passphrases kept encrypted on the computer that runs ssh-terminal, instead of in plain text in the hosts file. Values can be replaced but never read back. Server profiles refer to a secret by name.</p>
+            <div class="table-wrap"><table id="secret-table" class="data"></table></div>
+            <form id="secret-form" class="grid three" autocomplete="off">
+              <label class="field"><span>Name</span><input name="name" required placeholder="db-root-password" spellcheck="false"></label>
+              <label class="field span-2"><span>Value</span><input name="value" type="password" required autocomplete="new-password"></label>
+              <div class="card-actions span-all"><span id="secret-msg" class="hint"></span><button class="btn" type="submit">Save secret</button></div>
+            </form>
+          </article>
+        </div>
+      </section>
+
+      <!-- Bottom tabs on phones ------------------------------------------------------------------- -->
+      <nav id="tabbar" class="only-narrow" aria-label="Sections">
+        <button type="button" data-view="chat" class="active">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H10l-4 3.5V16H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+          <span>Chat</span>
+        </button>
+        <button type="button" data-view="servers">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4.5" width="16" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="4" y="13.5" width="16" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 7.5h.01M8 16.5h.01" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
+          <span>Servers</span>
+        </button>
+        <button type="button" data-view="runs">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h4M4 12h4M4 18h4M11 6h9M11 12h9M11 18h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span>Runs<b id="tab-runs-badge" class="tab-badge" hidden></b></span>
+        </button>
+        <button type="button" data-view="terminal">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Terminal</span>
+        </button>
+        <button type="button" data-view="more">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h.01M12 12h.01M18 12h.01" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/></svg>
+          <span>More</span>
+        </button>
+      </nav>
+    </main>
+  </div>
+
+  <!-- More (phones) --------------------------------------------------------------------------------- -->
+  <dialog id="more-sheet" aria-labelledby="more-title">
+    <div class="dlg-body">
+      <h3 id="more-title">More</h3>
+      <div id="more-list" class="sheet-list"></div>
+      <p id="more-model" class="hint"></p>
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost" data-close>Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Add / edit server ---------------------------------------------------------------------- -->
+  <dialog id="server-dialog" aria-labelledby="dlg-title">
+    <form id="server-form" method="dialog" novalidate>
+      <h3 id="dlg-title">Add server</h3>
+
+      <div class="grid">
+        <label class="field span-2">
+          <span>Name</span>
+          <input name="name" required maxlength="64" placeholder="prod-web" spellcheck="false">
+          <small>How you and Claude refer to this server.</small>
+        </label>
+        <label class="field">
+          <span>Host</span>
+          <input name="host" required placeholder="10.0.0.5 or server.example.com" spellcheck="false">
+        </label>
+        <label class="field narrow">
+          <span>Port</span>
+          <input name="port" type="number" min="1" max="65535" placeholder="22">
+        </label>
+        <label class="field span-2">
+          <span>Username</span>
+          <input name="username" required placeholder="ubuntu" spellcheck="false" autocapitalize="off">
+        </label>
+      </div>
+
+      <fieldset class="auth">
+        <legend>Sign in with</legend>
+        <div class="segmented" role="radiogroup">
+          <label><input type="radio" name="auth" value="password" checked><span>Password</span></label>
+          <label><input type="radio" name="auth" value="keyPath"><span>Key file</span></label>
+          <label><input type="radio" name="auth" value="key"><span>Pasted key</span></label>
+          <label><input type="radio" name="auth" value="agent"><span>SSH agent</span></label>
+        </div>
+
+        <label class="field" data-auth="password" data-store="vault plain">
+          <span>Password</span>
+          <input name="password" type="password" autocomplete="new-password">
+        </label>
+        <label class="field" data-auth="password" data-store="env">
+          <span>Environment variable holding the password</span>
+          <input name="passwordEnv" placeholder="PROD_SSH_PASSWORD" spellcheck="false">
+          <small>Read from the environment of the ssh-terminal process each time it connects.</small>
+        </label>
+        <label class="field" data-auth="keyPath">
+          <span>Private key path</span>
+          <input name="privateKeyPath" placeholder="~/.ssh/id_ed25519" spellcheck="false">
+          <small>A path on the computer running ssh-terminal-mcp, not on your browser's machine.</small>
+        </label>
+        <label class="field" data-auth="key">
+          <span>Private key</span>
+          <textarea name="privateKey" rows="5" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" spellcheck="false"></textarea>
+        </label>
+        <label class="field" data-auth="keyPath key">
+          <span>Key passphrase <em>(if the key has one)</em></span>
+          <input name="passphrase" type="password" autocomplete="new-password">
+        </label>
+        <label class="field" data-auth="password keyPath key" data-needs="secrets">
+          <span>Keep the secret in</span>
+          <select name="secretStore">
+            <option value="vault">The encrypted vault (recommended)</option>
+            <option value="plain">The hosts file, as plain text</option>
+            <option value="env" data-auth="password">An environment variable</option>
+          </select>
+        </label>
+        <p class="hint" data-auth="agent">Uses the SSH agent available to ssh-terminal-mcp on its computer.</p>
+      </fieldset>
+
+      <div class="grid">
+        <label class="field span-2">
+          <span>Jump through <em>(optional)</em></span>
+          <input name="jumpHost" list="jump-options" placeholder="bastion, or bastion1, bastion2 for several hops" spellcheck="false">
+          <datalist id="jump-options"></datalist>
+          <small>Saved server names to hop through, in order.</small>
+        </label>
+        <label class="field span-2">
+          <span>Notes <em>(optional)</em></span>
+          <input name="description" maxlength="200" placeholder="What runs here? Claude sees this.">
+        </label>
+        <label class="field span-2">
+          <span>What Claude knows about this server <em>(optional)</em></span>
+          <textarea name="notes" rows="5" class="prose" maxlength="6000" placeholder="- Ubuntu 24.04; runs the shop API as shop-api.service&#10;- App lives in /srv/shop; deploy with git pull, then npm ci"></textarea>
+          <small id="notes-hint">Claude adds what it learns here as it works, and reads it in every chat and run on this server. Fix or delete anything that is wrong.</small>
+        </label>
+      </div>
+
+      <details class="advanced" data-needs="hostKeys">
+        <summary>Advanced</summary>
+        <div class="grid two">
+          <label class="field">
+            <span>Host key checking</span>
+            <select name="hostKeyPolicy">
+              <option value="">Default</option>
+              <option value="accept-new">Trust on first connect, then require the same key</option>
+              <option value="ask">Ask me before trusting a new key</option>
+              <option value="strict">Only connect if the key is already trusted</option>
+              <option value="insecure">Don't check (not recommended)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Remote shell</span>
+            <select name="shellKind">
+              <option value="">Default</option>
+              <option value="auto">Detect automatically</option>
+              <option value="bash">bash</option>
+              <option value="sh">sh</option>
+              <option value="zsh">zsh</option>
+              <option value="powershell">Windows PowerShell</option>
+              <option value="pwsh">PowerShell 7 (pwsh)</option>
+              <option value="cmd">cmd.exe</option>
+            </select>
+          </label>
+        </div>
+      </details>
+
+      <p id="dlg-error" class="hint error" hidden></p>
+
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost" id="dlg-cancel">Cancel</button>
+        <button type="submit" class="btn" value="save" id="dlg-save">Save</button>
+        <button type="submit" class="btn primary" value="test" id="dlg-save-test">Save and test</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Import from SSH config ------------------------------------------------------------------ -->
+  <dialog id="import-dialog" aria-labelledby="import-title">
+    <div class="dlg-body">
+      <h3 id="import-title">Import from SSH config</h3>
+      <p class="card-note">Hosts in <code>~/.ssh/config</code> on the computer running ssh-terminal. Importing copies the address, user, key file and jump host into a saved server. No passwords are involved.</p>
+      <div class="table-wrap"><table id="import-table" class="data"></table></div>
+      <p id="import-msg" class="hint"></p>
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost" id="import-close">Close</button>
+        <button type="button" class="btn" id="import-all">Import all</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Port forward ---------------------------------------------------------------------------- -->
+  <dialog id="forward-dialog" aria-labelledby="forward-title">
+    <form id="forward-form" method="dialog" novalidate>
+      <h3 id="forward-title">Forward a port</h3>
+      <div class="segmented three" role="radiogroup">
+        <label><input type="radio" name="type" value="local" checked><span>To the server</span></label>
+        <label><input type="radio" name="type" value="remote"><span>From the server</span></label>
+        <label><input type="radio" name="type" value="dynamic"><span>SOCKS proxy</span></label>
+      </div>
+      <p id="forward-explain" class="card-note"></p>
+      <div class="grid">
+        <label class="field"><span id="forward-bind-label">Listen on</span><input name="bindHost" placeholder="127.0.0.1" spellcheck="false"></label>
+        <label class="field narrow"><span>Port</span><input name="bindPort" type="number" min="1" max="65535" required placeholder="8080"></label>
+        <label class="field" data-forward="local remote"><span id="forward-target-label">Send to</span><input name="targetHost" placeholder="127.0.0.1" spellcheck="false"></label>
+        <label class="field narrow" data-forward="local remote"><span>Port</span><input name="targetPort" type="number" min="1" max="65535" placeholder="80"></label>
+      </div>
+      <p id="forward-error" class="hint error" hidden></p>
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost" id="forward-cancel">Cancel</button>
+        <button type="submit" class="btn primary">Start forwarding</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Group ----------------------------------------------------------------------------------- -->
+  <dialog id="group-dialog" aria-labelledby="group-title">
+    <form id="group-form" method="dialog" novalidate>
+      <h3 id="group-title">New group</h3>
+      <label class="field"><span>Name</span><input name="name" required maxlength="63" placeholder="web-production" spellcheck="false"></label>
+      <label class="field"><span>Notes <em>(optional)</em></span><input name="description" maxlength="200" placeholder="What these servers have in common"></label>
+      <label class="check" id="group-add-selected" hidden><input type="checkbox" name="addSelected" checked><span></span></label>
+      <p id="group-error" class="hint error" hidden></p>
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost" data-close>Cancel</button>
+        <button type="submit" class="btn primary">Save group</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Add many servers ------------------------------------------------------------------------ -->
+  <dialog id="bulk-dialog" aria-labelledby="bulk-title">
+    <form id="bulk-form" method="dialog" novalidate>
+      <h3 id="bulk-title">Add many servers</h3>
+      <label class="field">
+        <span>Servers, one per line</span>
+        <textarea name="lines" rows="8" spellcheck="false" placeholder="web-01 10.0.1.11&#10;web-02 10.0.1.12 deploy 2222&#10;admin@db-01.internal"></textarea>
+        <small>Each line is <code>name address [user] [port]</code>, or just an address. Commas and tabs work too, so you can paste from a spreadsheet.</small>
+      </label>
+      <p id="bulk-preview" class="hint"></p>
+      <div class="grid">
+        <label class="field"><span>Username <em>(when a line has none)</em></span><input name="username" placeholder="ubuntu" spellcheck="false" autocapitalize="off"></label>
+        <label class="field narrow"><span>Port</span><input name="port" type="number" min="1" max="65535" placeholder="22"></label>
+      </div>
+      <fieldset class="auth">
+        <legend>They all sign in with</legend>
+        <div class="segmented three" role="radiogroup">
+          <label><input type="radio" name="auth" value="keyPath" checked><span>Key file</span></label>
+          <label><input type="radio" name="auth" value="agent"><span>SSH agent</span></label>
+          <label><input type="radio" name="auth" value="password"><span>Password</span></label>
+        </div>
+        <label class="field" data-bulk="keyPath"><span>Private key path</span><input name="privateKeyPath" placeholder="~/.ssh/id_ed25519" spellcheck="false"></label>
+        <label class="field" data-bulk="keyPath"><span>Key passphrase <em>(if the key has one)</em></span><input name="passphrase" type="password" autocomplete="new-password"></label>
+        <label class="field" data-bulk="password"><span>Password they share</span><input name="password" type="password" autocomplete="new-password"><small>Stored once in the encrypted vault; every new server points at it.</small></label>
+      </fieldset>
+      <div class="grid two">
+        <label class="field"><span>Add to group <em>(optional)</em></span><input name="group" list="group-options" placeholder="web-production" spellcheck="false"><datalist id="group-options"></datalist></label>
+        <label class="field"><span>Jump through <em>(optional)</em></span><input name="jumpHost" list="jump-options" placeholder="bastion" spellcheck="false"></label>
+      </div>
+      <p id="bulk-error" class="hint error" hidden></p>
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost" data-close>Close</button>
+        <button type="submit" class="btn primary" id="bulk-submit">Add servers</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Import servers from JSON --------------------------------------------------------------- -->
+  <dialog id="srv-import-dialog" aria-labelledby="srv-import-title">
+    <form id="srv-import-form" method="dialog" novalidate>
+      <h3 id="srv-import-title">Import servers from JSON</h3>
+      <p class="card-note">Recreates each profile here (through ssh-terminal) with the credentials in the file — passwords, private keys and passphrases — then restores its groups and tags.</p>
+      <label class="field"><span>File</span><input id="srv-import-file" type="file" accept="application/json,.json"></label>
+      <label class="field"><span>…or paste JSON</span><textarea id="srv-import-text" rows="6" spellcheck="false" placeholder='{ "servers": [ { "name": "web-01", "host": "10.0.0.5", "username": "ubuntu" } ] }'></textarea></label>
+      <div class="segmented" role="radiogroup">
+        <label><input type="radio" name="mode" value="merge" checked><span>Merge (create or update)</span></label>
+        <label><input type="radio" name="mode" value="replace"><span>Replace all</span></label>
+      </div>
+      <p class="hint" id="srv-import-replace-warn" hidden>Replace all also <strong>removes</strong> every server that is not in this file.</p>
+      <p id="srv-import-msg" class="hint"></p>
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost" id="srv-import-cancel">Cancel</button>
+        <button type="submit" class="btn primary" id="srv-import-go">Import</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Start a run ----------------------------------------------------------------------------- -->
+  <dialog id="run-dialog" aria-labelledby="run-dialog-title">
+    <form id="run-form" method="dialog" novalidate>
+      <h3 id="run-dialog-title">Run a task on many servers</h3>
+      <p id="run-dialog-targets" class="card-note"></p>
+      <label class="field" id="run-dialog-group" hidden>
+        <span>Group</span>
+        <select name="group"></select>
+      </label>
+      <label class="field">
+        <span>Task</span>
+        <textarea name="task" rows="5" class="prose" placeholder="Update all packages. Tell me if a reboot is needed afterwards, but don't reboot."></textarea>
+        <small>Every server gets its own Claude agent with this exact task. Write it so it makes sense for one server.</small>
+      </label>
+      <div class="grid two">
+        <label class="field"><span>Servers at a time</span><input name="concurrency" type="number" min="1" max="50" value="5"></label>
+        <label class="field"><span>Pause after this many failures <em>(0 = never)</em></span><input name="maxFailures" type="number" min="0" value="3"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="canary" checked><span>Do one server first, then pause so I can check it before the rest</span></label>
+      <label class="check"><input type="checkbox" name="allowFlagged"><span>Let agents run commands the safety guard flags (<code>rm -rf</code> and the like) without asking me</span></label>
+      <label class="check"><input type="checkbox" name="allowReboot"><span>Let agents reboot servers without asking me</span></label>
+      <p id="run-dialog-error" class="hint error" hidden></p>
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost" data-close>Cancel</button>
+        <button type="submit" class="btn primary" id="run-dialog-start">Start run</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Send servers back for another attempt ---------------------------------------------------- -->
+  <dialog id="retry-dialog" aria-labelledby="retry-title">
+    <form id="retry-form" method="dialog" novalidate>
+      <h3 id="retry-title">Try again</h3>
+      <p id="retry-note" class="card-note"></p>
+      <label class="field">
+        <span>Extra instruction <em>(optional)</em></span>
+        <textarea name="text" rows="4" class="prose" placeholder="Leave blank to simply repeat the task. Or say what to do differently, for example: skip the kernel packages this time."></textarea>
+        <small>Each agent continues its own conversation, so it remembers what went wrong on its server.</small>
+      </label>
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost" data-close>Cancel</button>
+        <button type="submit" class="btn primary">Send them back</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

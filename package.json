@@ -1,0 +1,25 @@
+{
+  "name": "system-forge",
+  "version": "1.0.0",
+  "description": "Web console for the ssh-terminal MCP server: configure servers, then ask Claude to update them or deploy to them.",
+  "private": true,
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20.12"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "ajv": "^8.20.0",
+    "express": "^5.3.0",
+    "undici": "^8.14.1"
+  }
+}

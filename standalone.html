@@ -1,0 +1,1494 @@
+<!doctype html>
+<!--
+  ============================================================================
+  System Forge - standalone, client only. One file, no backend, no build.
+  Open it directly in a browser (file://) or host it on any static server.
+
+  CORS REQUIREMENT (important)
+  This page calls your AI endpoint DIRECTLY from the browser. Because that is a
+  cross origin request, the endpoint must allow it with CORS, or the request
+  fails ("Failed to fetch" / a CORS error in the browser console). The endpoint
+  must:
+    * answer the OPTIONS preflight, and
+    * send  Access-Control-Allow-Origin  for this page's origin (or *), and
+    * allow the request headers: content-type and either Authorization
+      (OpenAI compatible) or x-api-key + anthropic-version (Anthropic).
+
+  Most public provider APIs (api.openai.com, api.anthropic.com) do NOT allow
+  direct browser calls. Point this page at one of these instead:
+    * a local / self hosted server: Ollama, LM Studio, LocalAI, vLLM, LiteLLM
+    * a CORS enabled gateway/proxy: LiteLLM proxy, OpenRouter, your own worker
+  Anthropic mode also sends the  anthropic-dangerous-direct-browser-access  header.
+
+  Notes: settings, servers and chat are stored only in this browser
+  (localStorage). Exports contain EVERYTHING in clear text - host passwords,
+  private keys and passphrases, plus the AI endpoint key and the ssh-terminal
+  bearer token - so treat exported JSON files as secrets and store them
+  securely. Import can restore the settings as well as the servers.
+  ============================================================================
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>System Forge — Standalone</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23d9714a'/%3E%3Cpath d='M9 11l6 5-6 5M17 21h7' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #15161a; --surface: #1b1d22; --surface-2: #22252c; --line: #31343d;
+    --text: #e8eaed; --muted: #9aa0ab; --accent: #d9714a; --accent-soft: #d9714a22;
+    --ok: #58b368; --err: #e5675b; --radius: 9px;
+    --mono: ui-monospace, "Cascadia Code", "SFMono-Regular", Menlo, Consolas, monospace;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font-size: 14px; }
+  button { font: inherit; }
+  a { color: var(--accent); }
+  .grow { flex: 1; min-width: 0; }
+  .muted { color: var(--muted); }
+  .mono { font-family: var(--mono); }
+
+  #app { display: grid; grid-template-columns: 290px 1fr; height: 100%; min-height: 0; }
+  #sidebar { display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-right: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 11px; padding: 15px 16px 13px; border-bottom: 1px solid var(--line); }
+  .brand h1 { font-size: 15px; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
+  .brand .sub { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .logo { display: grid; flex: none; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--err); }
+
+  .side-scroll { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 8px 12px 16px; }
+  .side-scroll section { margin-top: 14px; }
+  .section-head { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 8px; }
+  .section-head h2 { font-size: 11.5px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); margin: 0; }
+  .side-search { width: 100%; margin: 0 0 8px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; }
+  .side-search:focus { outline: none; border-color: var(--accent); }
+
+  .rows { display: grid; gap: 2px; list-style: none; margin: 0; padding: 0; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 8px; border-radius: 7px; font-size: 13.5px; min-width: 0; }
+  .row .grow { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; flex: none; margin: 0; cursor: pointer; }
+  .row.tag .grow::before { content: "#"; color: var(--muted); }
+  .row .minus {
+    flex: none; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2);
+    color: var(--text); font-size: 15px; line-height: 1; cursor: pointer; padding: 0;
+  }
+  .row .minus:hover:not(:disabled) { border-color: var(--err); color: var(--err); }
+  .row .minus:disabled { opacity: 0.25; cursor: default; }
+  .side-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin: 0 0 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); font-size: 12.5px; }
+  .side-bar.sel { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+  .side-bar .grow { flex: 1; min-width: 0; }
+  #side-matchbar .grow { flex-basis: 100%; }
+  #side-matchbar .btn { flex: 1; }
+  .side-more { display: block; width: 100%; margin-top: 8px; }
+  .rows + .cards { margin-top: 8px; }
+  .row .sub { color: var(--muted); font-size: 12px; flex: none; }
+  .row.group { cursor: default; }
+  .row.group.active { background: var(--accent-soft); }
+  .cards { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+  .server { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); padding: 9px 11px 7px; }
+  .server.selected { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+  .server-main { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+  .server-main input { margin: 3px 0 0; accent-color: var(--accent); width: 15px; height: 15px; flex: none; cursor: pointer; }
+  .server-info { min-width: 0; flex: 1; }
+  .server-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .server-addr { font: 12px/1.5 var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .server-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .tag { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--bg); border: 1px solid var(--line); color: var(--muted); }
+  .server-actions { display: flex; gap: 12px; margin: 6px 0 0 25px; }
+  .link-btn { border: 0; background: none; padding: 0; color: var(--muted); cursor: pointer; font-size: 12.5px; }
+  .link-btn:hover { color: var(--text); text-decoration: underline; }
+  .link-btn.danger:hover { color: var(--err); }
+  .browse { margin: 8px 4px 0; }
+  .hint { font-size: 12.5px; color: var(--muted); padding: 2px 4px; }
+  .hint.error { color: var(--err); }
+
+  .side-foot { padding: 10px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+
+  #main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  #main-head { display: flex; align-items: center; gap: 16px; padding: 0 20px; border-bottom: 1px solid var(--line); min-height: 52px; }
+  nav#views { display: flex; gap: 2px; align-self: stretch; }
+  nav#views button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 12px; font-weight: 550; border-bottom: 2px solid transparent; }
+  nav#views button.active { color: var(--text); border-bottom-color: var(--accent); }
+  .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  [hidden] { display: none !important; }
+
+  .btn { border: 1px solid var(--line); background: var(--surface-2); color: var(--text); border-radius: 7px; padding: 7px 13px; cursor: pointer; font-weight: 550; }
+  .btn:hover { border-color: var(--accent); }
+  .btn.small { padding: 5px 10px; font-size: 13px; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.ghost { background: none; }
+  .btn.danger { border-color: color-mix(in srgb, var(--err) 50%, var(--line)); color: var(--err); }
+  .btn:disabled { opacity: 0.5; cursor: default; }
+
+  /* Servers view */
+  .bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .bar.tinted { background: var(--accent-soft); }
+  .bar input[type=search], .bar select, .bar input[type=text] { padding: 6px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); color: var(--text); }
+  .bar input[type=search] { flex: 1; min-width: 180px; }
+  .srv-grid { display: grid; grid-template-columns: 28px minmax(120px,1.4fr) minmax(140px,1.6fr) minmax(90px,1fr) minmax(90px,1.2fr) 90px 60px; gap: 10px; align-items: center; padding: 0 16px; }
+  .srv-head { height: 38px; border-bottom: 1px solid var(--line); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  .srv-head button { background: none; border: 0; color: var(--muted); cursor: pointer; text-align: left; font: inherit; text-transform: inherit; letter-spacing: inherit; }
+  #srv-scroll { flex: 1; overflow-y: auto; position: relative; }
+  .vlist-spacer { position: relative; width: 100%; }
+  .vlist-rows { position: absolute; top: 0; left: 0; right: 0; }
+  .srv-row { height: 54px; border-bottom: 1px solid var(--line); }
+  .srv-row:hover { background: var(--surface-2); }
+  .srv-row strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .srv-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
+  .panel-empty { padding: 40px; text-align: center; color: var(--muted); }
+
+  /* Chat view */
+  #feed { flex: 1; overflow-y: auto; padding: 22px; }
+  #feed-inner { max-width: 820px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  .msg { display: flex; gap: 12px; }
+  .msg .who { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); width: 54px; flex: none; padding-top: 2px; }
+  .msg .body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+  .msg.user .body { color: var(--text); }
+  .msg.assistant .body { color: #dfe3ea; }
+  .msg .body code { font-family: var(--mono); background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .md { white-space: normal; }
+  .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+  .md p { margin: 0 0 10px; }
+  .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 15px 0 8px; line-height: 1.3; font-weight: 650; }
+  .md h1 { font-size: 1.3em; } .md h2 { font-size: 1.17em; } .md h3 { font-size: 1.05em; } .md h4, .md h5, .md h6 { font-size: 1em; }
+  .md ul, .md ol { margin: 0 0 10px; padding-left: 22px; }
+  .md li { margin: 3px 0; }
+  .md blockquote { margin: 0 0 10px; padding: 2px 0 2px 12px; border-left: 3px solid var(--line); color: var(--muted); }
+  .md hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+  .md a { color: var(--accent); }
+  .md-img { display: block; max-width: 100%; max-height: 420px; margin: 8px 0; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  .md-embed { display: block; margin: 8px 0; }
+  .md-iframe { display: block; width: 100%; height: 440px; border: 1px solid var(--line); border-radius: 8px; background: #fff; resize: vertical; overflow: auto; }
+  .md-embed-open { display: inline-block; margin-top: 3px; font-size: 12px; color: var(--muted); }
+  .md strong { font-weight: 650; color: var(--text); }
+  .md-code { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 10px 12px; overflow-x: auto; margin: 0 0 10px; }
+  .md-code code { background: none; padding: 0; font: 12.5px/1.55 var(--mono); }
+  .md-table { border-collapse: collapse; margin: 0 0 10px; font-size: 13px; display: block; overflow-x: auto; max-width: 100%; }
+  .md-table th, .md-table td { border: 1px solid var(--line); padding: 5px 9px; text-align: left; white-space: nowrap; }
+  .md-table th { background: var(--surface-2); font-weight: 600; }
+  .tool { border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); margin: 8px 0; overflow: hidden; }
+  .tool.err { border-color: color-mix(in srgb, var(--err) 45%, var(--line)); }
+  .tool-head { font: 12px/1.4 var(--mono); color: var(--accent); padding: 7px 10px; border-bottom: 1px solid var(--line); }
+  .tool.err .tool-head { color: var(--err); }
+  .tool pre { margin: 0; padding: 8px 10px; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; }
+  .tool-cmd { color: var(--text); background: var(--bg); border-bottom: 1px solid var(--line); }
+  .tool-out { color: var(--muted); }
+  .composer { border-top: 1px solid var(--line); padding: 12px 22px 16px; }
+  .composer .inner { max-width: 820px; margin: 0 auto; }
+  .targets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; font-size: 12.5px; color: var(--muted); align-items: center; }
+  .chip { background: var(--surface-2); border: 1px solid var(--line); border-radius: 20px; padding: 2px 10px; font-size: 12px; }
+  .chip.det { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--text); }
+  .ctx-note { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .composer .inner { position: relative; }
+  .ac { position: absolute; bottom: 56px; left: 0; min-width: 240px; max-width: 420px; max-height: 240px; overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 10px 30px #0007; z-index: 30; padding: 4px; }
+  .ac-item { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 7px 10px; border-radius: 6px; cursor: pointer; }
+  .ac-item.on { background: var(--accent-soft); }
+  .ac-name { font-size: 13px; color: var(--text); } .ac-name b { color: var(--accent); font-weight: 600; }
+  .ac-meta { font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .notice { text-align: center; font-size: 12px; color: var(--muted); font-family: var(--mono); padding: 2px 0; }
+  .notice.err { color: var(--err); }
+  .server-os { font-size: 11.5px; color: var(--accent); margin-top: 3px; }
+  .input-row { display: flex; gap: 8px; align-items: flex-end; }
+  #prompt { flex: 1; resize: none; min-height: 44px; max-height: 200px; padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); color: var(--text); font: inherit; }
+  #prompt:focus { outline: none; border-color: var(--accent); }
+
+  /* Settings */
+  .page { padding: 24px; overflow-y: auto; }
+  .card { max-width: 680px; margin: 0 auto 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 20px; }
+  .card h3 { margin: 0 0 4px; font-size: 15px; }
+  .card .note { color: var(--muted); font-size: 13px; margin: 0 0 16px; line-height: 1.5; }
+  .field { display: block; margin-bottom: 14px; }
+  .field > span { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 5px; }
+  .field input, .field select, .field textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-2); color: var(--text); font: inherit; }
+  .field input:focus, .field select:focus, .field textarea:focus { outline: none; border-color: var(--accent); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .mcp-item { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .mcp-head { display: flex; align-items: center; gap: 10px; }
+  .mcp-head input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); flex: none; }
+  .mcp-item input[type="url"], .mcp-item input[type="password"] { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; }
+  .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-bottom: 14px; }
+  .segmented label { padding: 7px 14px; cursor: pointer; font-size: 13px; color: var(--muted); }
+  .segmented label:has(input:checked) { background: var(--accent); color: #fff; }
+  .segmented input { display: none; }
+  .actions { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
+
+  dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); padding: 22px; max-width: 540px; width: calc(100% - 32px); }
+  dialog::backdrop { background: #000a; }
+  dialog h3 { margin: 0 0 16px; }
+  .dlg-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+
+  @media (max-width: 760px) {
+    #app { grid-template-columns: 1fr; }
+    #sidebar { display: none; }
+    .srv-grid { grid-template-columns: 28px 1.4fr 1.4fr 70px; }
+    .srv-grid .col-groups, .srv-grid .col-auth, .srv-grid .col-tags { display: none; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <header class="brand">
+      <span class="logo"><svg viewBox="0 0 32 32" width="28" height="28"><rect width="32" height="32" rx="7" fill="var(--accent)"/><path d="M9 11l6 5-6 5M17 21h7" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      <div class="grow">
+        <h1>System Forge</h1>
+        <p class="sub" id="ai-status"><span class="dot"></span><span>Standalone</span></p>
+      </div>
+    </header>
+    <div class="side-scroll">
+      <section>
+        <div class="section-head">
+          <h2 id="servers-h">Servers</h2>
+          <button class="btn small" type="button" id="add-server">Add</button>
+        </div>
+        <div id="side-selbar" class="side-bar sel" hidden></div>
+        <input id="side-search" class="side-search" type="search" placeholder="Find a server, tag or group…" spellcheck="false" hidden>
+        <div id="side-matchbar" class="side-bar" hidden></div>
+        <ul id="group-list" class="rows"></ul>
+        <ul id="server-list" class="cards"></ul>
+        <button id="side-more" class="btn small side-more" type="button" hidden></button>
+        <button id="browse-servers" class="link-btn browse" type="button" hidden></button>
+        <p id="side-search-empty" class="hint" hidden></p>
+        <p id="server-empty" class="hint" hidden>No servers yet. Add one, or import a JSON file from the Servers tab.</p>
+      </section>
+    </div>
+    <footer class="side-foot">
+      <span id="model-line">No AI endpoint set</span>
+    </footer>
+  </aside>
+
+  <main id="main">
+    <header id="main-head">
+      <nav id="views">
+        <button type="button" data-view="chat" class="active">Chat</button>
+        <button type="button" data-view="servers">Servers</button>
+        <button type="button" data-view="settings">Settings</button>
+      </nav>
+      <span class="grow"></span>
+    </header>
+
+    <!-- Chat -->
+    <section id="view-chat" class="view">
+      <div id="feed"><div id="feed-inner"></div></div>
+      <form id="composer" class="composer" autocomplete="off">
+        <div class="inner">
+          <div id="ac" class="ac" hidden></div>
+          <div id="targets" class="targets"></div>
+          <div class="input-row">
+            <textarea id="prompt" rows="1" placeholder="Ask about your servers…  (~ references a group or tag · Enter to send)"></textarea>
+            <button id="send" class="btn primary" type="submit">Send</button>
+            <button id="stop" class="btn danger" type="button" hidden>Stop</button>
+          </div>
+          <p id="chat-error" class="hint error" hidden></p>
+        </div>
+      </form>
+    </section>
+
+    <!-- Servers -->
+    <section id="view-servers" class="view" hidden>
+      <div class="bar">
+        <input id="srv-search" type="search" placeholder="Search servers or tags…" spellcheck="false">
+        <select id="srv-group"><option value="">All groups</option></select>
+        <select id="srv-tag"><option value="">All tags</option></select>
+        <span id="srv-count" class="hint"></span>
+        <span class="grow"></span>
+        <button id="srv-export" class="btn small" type="button">Export JSON</button>
+        <button id="srv-import" class="btn small" type="button">Import JSON</button>
+        <button id="srv-add" class="btn small primary" type="button">Add server</button>
+      </div>
+      <div id="srv-selbar" class="bar tinted" hidden></div>
+      <div class="srv-grid srv-head">
+        <input id="srv-all" type="checkbox" aria-label="Select all shown">
+        <button type="button" data-sort="name">Name</button>
+        <button type="button" data-sort="host">Address</button>
+        <span class="col-groups">Groups</span>
+        <span class="col-tags">Tags</span>
+        <span class="col-auth">Sign-in</span>
+        <span></span>
+      </div>
+      <div id="srv-scroll"></div>
+      <div id="srv-empty" class="panel-empty" hidden></div>
+    </section>
+
+    <!-- Settings -->
+    <section id="view-settings" class="view" hidden>
+      <div class="page">
+        <div class="card">
+          <h3>AI endpoint</h3>
+          <p class="note">This page talks straight from your browser to an AI server you choose. Enter its address and key here. They are saved only in this browser (localStorage) on this device, and never leave it except in the requests you send to that endpoint. The endpoint must allow browser (CORS) requests.</p>
+          <div class="segmented" role="radiogroup" aria-label="Provider">
+            <label><input type="radio" name="provider" value="openai" checked><span>OpenAI-compatible</span></label>
+            <label><input type="radio" name="provider" value="anthropic"><span>Anthropic</span></label>
+          </div>
+          <label class="field"><span>Server URL</span><input id="set-url" type="url" spellcheck="false" placeholder="https://api.openai.com/v1"></label>
+          <label class="field"><span>API key</span><input id="set-key" type="password" spellcheck="false" autocomplete="off" placeholder="sk-…"></label>
+          <div class="grid2">
+            <label class="field"><span>Model</span><input id="set-model" spellcheck="false" placeholder="gpt-4o-mini"></label>
+            <label class="field"><span>Max tokens (reply)</span><input id="set-maxtokens" type="number" min="1" placeholder="1024"></label>
+          </div>
+          <div class="actions">
+            <button id="set-save" class="btn primary" type="button">Save</button>
+            <button id="set-test" class="btn" type="button">Test connection</button>
+            <span id="set-msg" class="hint"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Command execution</h3>
+          <p class="note">Point the page at your <strong>ssh-terminal</strong> MCP server to let the AI actually run commands on your servers — it connects by saved profile and runs <code>ssh_exec</code> and the like, driven by your AI endpoint's tool-calling. ssh-terminal must allow this page's origin (CORS), and your AI endpoint must support tools/function-calling. The bearer token is stored only in this browser. Required: without it the chat can't do anything on your servers.</p>
+          <label class="field"><span>ssh-terminal MCP URL</span><input id="set-ssh-url" type="url" spellcheck="false" placeholder="http://127.0.0.1:5500/mcp"></label>
+          <label class="field"><span>Bearer token</span><input id="set-ssh-key" type="password" spellcheck="false" autocomplete="off" placeholder="from ~/.ssh-terminal-mcp/api-key"></label>
+          <label style="display:flex;gap:9px;align-items:center;margin-bottom:14px;font-size:13px"><input type="checkbox" id="set-ssh-autorun"><span>Run commands without asking me each time (otherwise confirm each command, connect and file write)</span></label>
+          <div class="actions">
+            <button id="set-ssh-save" class="btn primary" type="button">Save</button>
+            <button id="set-ssh-test" class="btn" type="button">Test connection</button>
+            <span id="set-ssh-msg" class="hint"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>MCP servers <span class="muted" style="font-weight:400">(optional)</span></h3>
+          <p class="note">Add other MCP servers and the AI can use their tools too, alongside ssh-terminal. Each must be a <strong>Streamable HTTP</strong> MCP server that <strong>allows this page's origin (CORS)</strong> — stdio-based or non-CORS servers won't work from a browser. Tokens are stored only in this browser. Changes save as you type. A tool that isn't marked read-only asks before it runs (unless "run without asking" is on above).</p>
+          <div id="mcp-list"></div>
+          <div class="actions">
+            <button id="mcp-add" class="btn" type="button">Add MCP server</button>
+            <span id="mcp-msg" class="hint"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Backup &amp; restore</h3>
+          <p class="note">Your servers, groups, tags and settings live in this browser. Export writes a JSON file you can keep or move to another browser; import reads it back. <strong>Exports include everything in clear text — host passwords, private keys and passphrases, plus your AI endpoint key and ssh-terminal bearer token.</strong> Treat the file as a secret and store it securely.</p>
+          <div class="actions">
+            <button id="set-export" class="btn" type="button">Export servers to JSON</button>
+            <button id="set-import" class="btn" type="button">Import from JSON</button>
+            <button id="set-clear" class="btn danger" type="button">Clear all servers</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Add / edit server -->
+<dialog id="server-dialog">
+  <form id="server-form" method="dialog">
+    <h3 id="dlg-title">Add server</h3>
+    <div class="grid2">
+      <label class="field"><span>Name</span><input name="name" required maxlength="80" placeholder="prod-web-01" spellcheck="false"></label>
+      <label class="field"><span>Host / address</span><input name="host" required placeholder="10.0.0.5" spellcheck="false"></label>
+      <label class="field"><span>Username</span><input name="username" placeholder="ubuntu" spellcheck="false" autocapitalize="off"></label>
+      <label class="field"><span>Port</span><input name="port" type="number" min="1" max="65535" placeholder="22"></label>
+    </div>
+    <label class="field"><span>Sign-in</span>
+      <select name="authType">
+        <option value="agent">SSH agent</option>
+        <option value="keyPath">Key file</option>
+        <option value="key">Pasted key</option>
+        <option value="password">Password</option>
+      </select>
+    </label>
+    <label class="field" data-auth="keyPath"><span>Key file path</span><input name="keyPath" placeholder="~/.ssh/id_ed25519" spellcheck="false"></label>
+    <label class="field" data-auth="password"><span>Password</span><input name="password" type="password" autocomplete="new-password"></label>
+    <label class="field" data-auth="key"><span>Private key</span><textarea name="privateKey" rows="4" spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></label>
+    <label class="field" data-auth="keyPath key"><span>Key passphrase <em class="muted">(if the key has one)</em></span><input name="passphrase" type="password" autocomplete="new-password"></label>
+    <p class="hint" style="margin:-6px 0 10px">Secrets are stored in this browser and are included when you export. Keep exported files safe.</p>
+    <div class="grid2">
+      <label class="field"><span>Groups <em class="muted">(comma separated)</em></span><input name="groups" placeholder="web, production" spellcheck="false"></label>
+      <label class="field"><span>Tags <em class="muted">(comma separated)</em></span><input name="tags" placeholder="prod, pci" spellcheck="false"></label>
+    </div>
+    <label class="field"><span>Notes</span><input name="description" maxlength="240" placeholder="What runs here?"></label>
+    <p id="dlg-error" class="hint error" hidden></p>
+    <div class="dlg-actions">
+      <button type="button" class="btn ghost" id="dlg-cancel">Cancel</button>
+      <button type="submit" class="btn primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Import -->
+<dialog id="import-dialog">
+  <form id="import-form" method="dialog">
+    <h3>Import from JSON</h3>
+    <p class="note muted" style="font-size:13px;margin:0 0 14px;line-height:1.5">Choose a file exported from this page, or paste JSON below. Accepts a full export object (servers + settings) or a plain array of servers.</p>
+    <label class="field"><span>File</span><input id="import-file" type="file" accept="application/json,.json"></label>
+    <label class="field"><span>…or paste JSON</span><textarea id="import-text" rows="6" spellcheck="false" placeholder='{ "servers": [ { "name": "web-01", "host": "10.0.0.5", "username": "ubuntu" } ] }'></textarea></label>
+    <div class="segmented" role="radiogroup" aria-label="Import mode">
+      <label><input type="radio" name="mode" value="merge" checked><span>Merge servers (update by name)</span></label>
+      <label><input type="radio" name="mode" value="replace"><span>Replace all servers</span></label>
+    </div>
+    <label style="display:flex;gap:9px;align-items:center;margin:4px 0 12px;font-size:13px"><input type="checkbox" id="import-settings" checked><span>Also restore AI endpoint &amp; ssh-terminal settings if the file has them (overwrites your current keys)</span></label>
+    <p id="import-msg" class="hint"></p>
+    <div class="dlg-actions">
+      <button type="button" class="btn ghost" id="import-cancel">Cancel</button>
+      <button type="submit" class="btn primary">Import</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+"use strict";
+// ============================================================================
+// System Forge — standalone, client-only. No backend, no build step.
+// Everything (settings, servers, chat) is kept in this browser's localStorage.
+// ============================================================================
+
+const $ = (s, r = document) => r.querySelector(s);
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
+
+function h(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v == null) continue;
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (v === true) n.setAttribute(k, "");
+    else n.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) n.append(kid);
+  return n;
+}
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("csm1." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("csm1." + k, JSON.stringify(v)); } catch { /* quota or private mode: keep working in memory */ } },
+};
+
+// ---- state -----------------------------------------------------------------
+const state = {
+  settings: Object.assign({ provider: "openai", url: "", key: "", model: "", maxTokens: 1024, sshUrl: "", sshKey: "", autoRun: false, mcpServers: [] }, store.get("settings", {})),
+  servers: store.get("servers", []),            // [{id,name,host,port,username,authType,keyPath,description,tags:[],groups:[]}]
+  targets: new Set(store.get("targets", [])),   // server ids ticked in the sidebar
+  promptMatched: new Set(),                     // server ids detected in the latest prompt (transient)
+  chat: store.get("chat", []),                  // [{role,content}]
+  view: "chat",
+  sideSearch: "",
+  running: false,
+  abort: null,
+};
+// migrate: ensure arrays/ids
+for (const s of state.servers) { s.id ||= uid(); s.tags ||= []; s.groups ||= []; }
+
+const saveServers = () => store.set("servers", state.servers);
+const saveTargets = () => store.set("targets", [...state.targets]);
+const saveChat = () => store.set("chat", state.chat);
+const saveSettings = () => store.set("settings", state.settings);
+
+// ---- helpers ---------------------------------------------------------------
+const authLabel = (s) => ({ agent: "ssh agent", keyPath: "key file", key: "pasted key", password: "password" }[s.authType] || "—");
+const addr = (s) => `${s.username ? s.username + "@" : ""}${s.host}${s.port && String(s.port) !== "22" ? ":" + s.port : ""}`;
+const allGroups = () => [...new Set(state.servers.flatMap((s) => s.groups))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+const allTags = () => [...new Set(state.servers.flatMap((s) => s.tags))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+function matches(s, q) {
+  return s.name.toLowerCase().includes(q) || (s.host || "").toLowerCase().includes(q) || (s.username || "").toLowerCase().includes(q) ||
+    (s.description || "").toLowerCase().includes(q) || s.tags.some((t) => t.toLowerCase().includes(q)) || s.groups.some((g) => g.toLowerCase().includes(q));
+}
+
+// ---- view switching --------------------------------------------------------
+const VIEWS = ["chat", "servers", "settings"];
+function showView(name) {
+  if (!VIEWS.includes(name)) return;
+  state.view = name;
+  for (const v of VIEWS) $("#view-" + v).hidden = v !== name;
+  for (const b of $("#views").children) b.classList.toggle("active", b.dataset.view === name);
+  if (name === "servers") renderServers();
+}
+for (const b of $("#views").children) b.addEventListener("click", () => showView(b.dataset.view));
+
+// ============================================================================
+// Sidebar
+// ============================================================================
+const SIDE_SERVERS = 12, SIDE_GROUPS = 40, SIDE_TAGS = 20, SIDE_PAGE = 50;
+// The server list grows a page at a time, so a search or tag with thousands of servers stays quick.
+let sideLimit = SIDE_PAGE, sideLimitKey = "";
+
+function renderSidebar() {
+  const servers = state.servers;
+  const many = servers.length > SIDE_SERVERS;
+  const raw = state.sideSearch.trim();
+  const q = many ? raw.toLowerCase() : "";
+  $("#servers-h").textContent = many ? `Servers · ${servers.length.toLocaleString()}` : "Servers";
+  $("#side-search").hidden = !many;
+  const selected = servers.filter((s) => state.targets.has(s.id));
+
+  // What is selected, with one click to clear it.
+  const selbar = $("#side-selbar");
+  selbar.hidden = selected.length === 0;
+  selbar.replaceChildren(
+    h("span", { class: "grow" }, h("strong", { text: selected.length.toLocaleString() }), selected.length === 1 ? " server selected" : " servers selected"),
+    h("button", { class: "btn small", type: "button", onclick: clearTargets }, "Deselect all"));
+
+  // Groups and tags, with how many of their servers are selected (one pass over the fleet).
+  const sets = { group: new Map(), tag: new Map() };
+  const bump = (kind, name, on) => { const e = sets[kind].get(name) ?? { kind, name, count: 0, sel: 0 }; e.count++; if (on) e.sel++; sets[kind].set(name, e); };
+  for (const s of servers) {
+    const on = state.targets.has(s.id);
+    for (const g of s.groups) bump("group", g, on);
+    for (const t of s.tags) bump("tag", t, on);
+  }
+  const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+  const groups = [...sets.group.values()].sort(byName);
+  const gmatch = q ? groups.filter((g) => g.name.toLowerCase().includes(q)) : groups;
+  const gshown = gmatch.slice(0, SIDE_GROUPS);
+  // Tags are listed only when the search names them, to keep the panel short.
+  const tmatch = q ? [...sets.tag.values()].filter((t) => t.name.toLowerCase().includes(q)).sort(byName) : [];
+  const tshown = tmatch.slice(0, SIDE_TAGS);
+  $("#group-list").replaceChildren(
+    ...gshown.map(setRow),
+    ...(gmatch.length > gshown.length ? [h("li", { class: "row" }, h("button", { class: "link-btn grow", onclick: () => openServersWith(raw) }, `…and ${(gmatch.length - gshown.length).toLocaleString()} more groups`))] : []),
+    ...tshown.map(setRow),
+    ...(tmatch.length > tshown.length ? [h("li", { class: "row" }, h("span", { class: "hint", text: `…and ${(tmatch.length - tshown.length).toLocaleString()} more tags` }))] : []),
+  );
+
+  // Servers: the search results; or, in a big fleet, the selected ones; or, in a small one, all.
+  const list = q ? servers.filter((s) => matches(s, q)) : many ? selected : servers;
+  const key = `${q}|${many}`;
+  if (key !== sideLimitKey) { sideLimitKey = key; sideLimit = SIDE_PAGE; }
+  const shown = list.slice(0, sideLimit);
+  $("#server-list").replaceChildren(...shown.map(serverCard));
+
+  // A search can match thousands: act on all of them at once.
+  const matchbar = $("#side-matchbar");
+  matchbar.hidden = !q || list.length === 0;
+  if (q && list.length) {
+    const on = list.filter((s) => state.targets.has(s.id)).length;
+    matchbar.replaceChildren(
+      h("span", { class: "grow" }, h("strong", { text: list.length.toLocaleString() }), list.length === 1 ? " match" : " matches", on ? ` · ${on.toLocaleString()} selected` : ""),
+      h("button", { class: "btn small", type: "button", disabled: on === list.length, onclick: () => setTargets(list, true) }, list.length === 1 ? "Select" : `Select all ${list.length.toLocaleString()}`),
+      h("button", { class: "btn small", type: "button", disabled: on === 0, onclick: () => setTargets(list, false) }, "Deselect"));
+  }
+
+  const more = $("#side-more");
+  const left = list.length - shown.length;
+  more.hidden = left <= 0;
+  more.textContent = `Show ${Math.min(SIDE_PAGE, left).toLocaleString()} more (${left.toLocaleString()} not shown)`;
+
+  const browse = $("#browse-servers"), empty = $("#side-search-empty");
+  if (q) {
+    empty.hidden = list.length > 0; empty.textContent = `No servers match “${raw}”.`;
+    browse.hidden = list.length === 0; browse.textContent = `Open the ${list.length.toLocaleString()} matches in the Servers tab`;
+  } else {
+    empty.hidden = true; browse.hidden = !many; browse.textContent = `Browse all ${servers.length.toLocaleString()} servers`;
+  }
+  $("#server-empty").hidden = servers.length > 0;
+  renderTargets();
+}
+
+/** A group or tag: tick to select all its servers, − to take them out of the selection. */
+function setRow(item) {
+  const { kind, name, count, sel } = item;
+  const all = sel === count && count > 0, some = sel > 0 && !all;
+  const box = h("input", { type: "checkbox", title: all ? `Deselect this ${kind}'s servers` : `Select every server in this ${kind}`, "aria-label": `Select ${kind} ${name}` });
+  box.checked = all;
+  box.indeterminate = some;
+  box.addEventListener("change", () => setMembers(kind, name, !all));
+  return h("li", { class: `row ${kind}${sel ? " active" : ""}`, title: `${kind === "tag" ? "Tag" : "Group"} ${name}` },
+    box,
+    h("button", { class: "link-btn grow", title: `Show this ${kind}'s servers`, onclick: () => (kind === "group" ? openServersWith("", name) : openServersWith(name)) }, name),
+    h("span", { class: "sub", text: some ? `${sel.toLocaleString()}/${count.toLocaleString()}` : count.toLocaleString() }),
+    h("button", { class: "minus", type: "button", disabled: !sel, title: `Remove this ${kind}'s servers from the selection`, "aria-label": `Remove ${kind} ${name} from the selection`, onclick: () => setMembers(kind, name, false) }, "−"));
+}
+function setMembers(kind, name, on) {
+  setTargets(state.servers.filter((s) => (kind === "group" ? s.groups : s.tags).includes(name)), on);
+}
+function setTargets(list, on) {
+  for (const s of list) on ? state.targets.add(s.id) : state.targets.delete(s.id);
+  saveTargets(); renderSidebar();
+}
+function clearTargets() { state.targets.clear(); saveTargets(); renderSidebar(); }
+function serverCard(s) {
+  const sel = state.targets.has(s.id);
+  return h("li", { class: "server" + (sel ? " selected" : "") },
+    h("label", { class: "server-main" },
+      h("input", { type: "checkbox", checked: sel, onchange: (e) => toggleTarget(s.id, e.target.checked) }),
+      h("div", { class: "server-info" },
+        h("div", { class: "server-name", text: s.name }),
+        h("div", { class: "server-addr", text: `${addr(s)} · ${authLabel(s)}` }),
+        s.os && h("div", { class: "server-os", title: osLine(s), text: "⬡ " + s.os.pretty + (s.os.arch ? " · " + s.os.arch : "") }),
+        s.description && h("div", { class: "hint", style: "padding:2px 0 0", text: s.description }),
+        s.tags.length && h("div", { class: "server-tags" }, ...s.tags.map((t) => h("span", { class: "tag", text: t }))))),
+    h("div", { class: "server-actions" },
+      h("button", { class: "link-btn", onclick: () => openServerDialog(s) }, "Edit"),
+      h("button", { class: "link-btn danger", onclick: () => removeServer(s.id) }, "Remove")));
+}
+function toggleTarget(id, on) { on ? state.targets.add(id) : state.targets.delete(id); saveTargets(); renderSidebar(); }
+$("#side-more").addEventListener("click", () => { sideLimit += SIDE_PAGE; renderSidebar(); });
+$("#side-search").addEventListener("input", (e) => { state.sideSearch = e.target.value; renderSidebar(); });
+$("#browse-servers").addEventListener("click", () => openServersWith(state.sideSearch));
+$("#add-server").addEventListener("click", () => openServerDialog(null));
+function openServersWith(query = "", group = "") { showView("servers"); $("#srv-search").value = query.trim(); $("#srv-group").value = group; renderServers(); }
+
+function renderTargets() {
+  const box = $("#targets");
+  const ticked = state.servers.filter((s) => state.targets.has(s.id));
+  const promptText = $("#prompt") ? $("#prompt").value : "";
+  const detected = promptText.trim() ? detectInPrompt(promptText) : new Map();
+  const detServers = state.servers.filter((s) => detected.has(s.id) && !state.targets.has(s.id));
+  if (!ticked.length && !detServers.length) {
+    box.replaceChildren(h("span", { text: "No servers in scope — tick some in the sidebar, name a server, or type ~ to reference a group or tag." }));
+    return;
+  }
+  const kids = [h("span", { text: "Context:" })];
+  for (const s of ticked.slice(0, 8)) kids.push(h("span", { class: "chip", text: s.name }));
+  if (ticked.length > 8) kids.push(h("span", { class: "chip", text: `+${ticked.length - 8}` }));
+  if (detServers.length) kids.push(h("span", { class: "chip det", title: detServers.slice(0, 20).map((s) => s.name).join(", "), text: `+${detServers.length} from your message` }));
+  if (ticked.length) kids.push(h("button", { class: "link-btn", onclick: clearTargets }, "clear"));
+  box.replaceChildren(...kids);
+}
+
+// ============================================================================
+// Servers directory (virtualized)
+// ============================================================================
+let srvSort = "name";
+const srvSelected = new Set();
+
+const vlist = (() => {
+  const container = $("#srv-scroll");
+  const spacer = h("div", { class: "vlist-spacer" });
+  const rows = h("div", { class: "vlist-rows" });
+  spacer.append(rows); container.append(spacer);
+  let items = [], range = [-1, -1], queued = false;
+  const ROW = 54;
+  const draw = (force) => {
+    queued = false;
+    const start = Math.max(0, Math.floor(container.scrollTop / ROW) - 8);
+    const end = Math.min(items.length, Math.ceil((container.scrollTop + container.clientHeight) / ROW) + 8);
+    if (!force && start === range[0] && end === range[1]) return;
+    range = [start, end];
+    rows.style.transform = `translateY(${start * ROW}px)`;
+    rows.replaceChildren(...items.slice(start, end).map(srvRow));
+  };
+  container.addEventListener("scroll", () => { if (!queued) { queued = true; requestAnimationFrame(() => draw(false)); } }, { passive: true });
+  new ResizeObserver(() => draw(true)).observe(container);
+  return { set(n) { items = n; spacer.style.height = (n.length * ROW) + "px"; draw(true); }, get items() { return items; } };
+})();
+
+function srvRow(s) {
+  const cb = h("input", { type: "checkbox" }); cb.checked = srvSelected.has(s.id);
+  cb.addEventListener("change", () => { cb.checked ? srvSelected.add(s.id) : srvSelected.delete(s.id); renderSelbar(); });
+  return h("div", { class: "srv-grid srv-row" }, cb,
+    h("strong", { title: s.name, text: s.name }),
+    h("span", { title: addr(s), text: addr(s) }),
+    h("span", { class: "col-groups", text: s.groups.join(", ") || "—" }),
+    h("span", { class: "col-tags", text: s.tags.join(", ") || "—" }),
+    h("span", { class: "col-auth", text: authLabel(s) }),
+    h("button", { class: "link-btn", onclick: () => openServerDialog(s) }, "Edit"));
+}
+function renderServers() {
+  const groups = allGroups(), tags = allTags();
+  const gsel = $("#srv-group").value, tsel = $("#srv-tag").value;
+  $("#srv-group").replaceChildren(h("option", { value: "" }, "All groups"), ...groups.map((g) => h("option", { value: g }, g)));
+  $("#srv-group").value = groups.includes(gsel) ? gsel : "";
+  $("#srv-tag").replaceChildren(h("option", { value: "" }, "All tags"), ...tags.map((t) => h("option", { value: t }, t)));
+  $("#srv-tag").value = tags.includes(tsel) ? tsel : "";
+  const q = $("#srv-search").value.trim().toLowerCase();
+  const g = $("#srv-group").value, t = $("#srv-tag").value;
+  const list = state.servers.filter((s) =>
+    (!g || s.groups.includes(g)) && (!t || s.tags.includes(t)) && (!q || matches(s, q))
+  ).sort((a, b) => String(srvSort === "host" ? a.host : a.name).localeCompare(String(srvSort === "host" ? b.host : b.name), undefined, { numeric: true }));
+  vlist.set(list);
+  $("#srv-count").textContent = `${list.length.toLocaleString()} server${list.length === 1 ? "" : "s"}`;
+  $("#srv-empty").hidden = list.length > 0;
+  $("#srv-empty").textContent = state.servers.length ? "No servers match." : "No servers yet. Add one, or import a JSON file.";
+  renderSelbar();
+}
+function renderSelbar() {
+  const bar = $("#srv-selbar");
+  bar.hidden = srvSelected.size === 0;
+  if (!srvSelected.size) return;
+  const tagInput = h("input", { type: "text", placeholder: "tag name", style: "width:120px" });
+  bar.replaceChildren(
+    h("strong", { text: `${srvSelected.size} selected` }),
+    tagInput,
+    h("button", { class: "btn small", onclick: () => { const t = tagInput.value.trim(); if (!t) return; for (const s of state.servers) if (srvSelected.has(s.id) && !s.tags.includes(t)) s.tags.push(t); saveServers(); renderAll(); } }, "Add tag"),
+    h("button", { class: "btn small", onclick: () => { const t = tagInput.value.trim(); if (!t) return; for (const s of state.servers) if (srvSelected.has(s.id)) s.tags = s.tags.filter((x) => x !== t); saveServers(); renderAll(); } }, "Remove tag"),
+    h("button", { class: "btn small", title: "Connect and detect OS / flavor / version for the selected servers", onclick: () => detectOSForSelected() }, "Detect OS"),
+    h("button", { class: "btn small danger", onclick: () => { if (!confirm(`Delete ${srvSelected.size} servers?`)) return; state.servers = state.servers.filter((s) => !srvSelected.has(s.id)); for (const id of srvSelected) state.targets.delete(id); srvSelected.clear(); saveServers(); saveTargets(); renderAll(); } }, "Delete"),
+    h("button", { class: "link-btn grow", style: "text-align:right", onclick: () => { srvSelected.clear(); renderServers(); } }, "Clear selection"));
+}
+async function detectOSForSelected() {
+  const s = state.settings;
+  if (!s.sshUrl || !s.sshKey) { alert("Set the ssh-terminal URL and bearer token in Settings first (Command execution)."); return; }
+  const ids = [...srvSelected], status = h("span", { class: "hint" });
+  $("#srv-selbar").append(status);
+  try { if (!sshmcp.connected()) { status.textContent = "connecting to ssh-terminal…"; await sshmcp.connect(s.sshUrl, s.sshKey); } }
+  catch (e) { status.className = "hint error"; status.textContent = "ssh-terminal: " + e.message; return; }
+  let ok = 0, fail = 0;
+  const queue = ids.slice();
+  const worker = async () => {
+    while (queue.length) {
+      const id = queue.shift();
+      const srv = state.servers.find((x) => x.id === id);
+      if (!srv) continue;
+      try { storeOS(srv, await detectOS(srv.name)); ok++; } catch { fail++; osFailed.add(srv.id); }
+      status.textContent = `detecting… ${ok + fail}/${ids.length}`;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, ids.length) }, worker));
+  status.className = "hint"; status.textContent = `Done: ${ok} detected${fail ? `, ${fail} failed` : ""}.`;
+  renderServers(); renderSidebar();
+}
+$("#srv-search").addEventListener("input", renderServers);
+$("#srv-group").addEventListener("change", renderServers);
+$("#srv-tag").addEventListener("change", renderServers);
+$("#srv-all").addEventListener("change", (e) => { for (const s of vlist.items) e.target.checked ? srvSelected.add(s.id) : srvSelected.delete(s.id); renderServers(); });
+for (const b of document.querySelectorAll("[data-sort]")) b.addEventListener("click", () => { srvSort = b.dataset.sort; renderServers(); });
+$("#srv-add").addEventListener("click", () => openServerDialog(null));
+
+// ---- add / edit / remove ---------------------------------------------------
+const dlg = $("#server-dialog"), form = $("#server-form");
+let editingId = null;
+function syncAuthFields() { const v = form.authType.value; for (const el of form.querySelectorAll("[data-auth]")) el.hidden = !el.dataset.auth.split(" ").includes(v); }
+form.authType.addEventListener("change", syncAuthFields);
+function openServerDialog(s) {
+  editingId = s ? s.id : null;
+  form.reset();
+  $("#dlg-title").textContent = s ? "Edit server" : "Add server";
+  $("#dlg-error").hidden = true;
+  if (s) { form.name.value = s.name; form.host.value = s.host; form.username.value = s.username || ""; form.port.value = s.port || ""; form.authType.value = s.authType || "agent"; form.keyPath.value = s.keyPath || ""; form.password.value = s.password || ""; form.privateKey.value = s.privateKey || ""; form.passphrase.value = s.passphrase || ""; form.groups.value = s.groups.join(", "); form.tags.value = s.tags.join(", "); form.description.value = s.description || ""; }
+  else form.authType.value = "agent";
+  syncAuthFields();
+  dlg.showModal();
+}
+$("#dlg-cancel").addEventListener("click", () => dlg.close());
+form.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const list = (v) => v.split(",").map((x) => x.trim()).filter(Boolean);
+  const name = form.name.value.trim(), host = form.host.value.trim();
+  if (!name || !host) { $("#dlg-error").hidden = false; $("#dlg-error").textContent = "Name and host are required."; return; }
+  if (state.servers.some((o) => o.name === name && o.id !== editingId)) { $("#dlg-error").hidden = false; $("#dlg-error").textContent = "A server with that name already exists."; return; }
+  const auth = form.authType.value;
+  const data = { name, host, username: form.username.value.trim(), port: form.port.value.trim(), authType: auth, keyPath: form.keyPath.value.trim(), description: form.description.value.trim(), groups: list(form.groups.value), tags: list(form.tags.value),
+    // keep only the secret(s) the chosen sign-in method uses
+    password: auth === "password" ? form.password.value : "",
+    privateKey: auth === "key" ? form.privateKey.value : "",
+    passphrase: (auth === "key" || auth === "keyPath") ? form.passphrase.value : "" };
+  if (editingId) { const s = state.servers.find((o) => o.id === editingId); Object.assign(s, data); }
+  else state.servers.push(Object.assign({ id: uid() }, data));
+  saveServers(); dlg.close(); renderAll();
+});
+function removeServer(id) {
+  const s = state.servers.find((o) => o.id === id);
+  if (!confirm(`Remove “${s.name}”?`)) return;
+  state.servers = state.servers.filter((o) => o.id !== id); state.targets.delete(id);
+  saveServers(); saveTargets(); renderAll();
+}
+
+// ---- export / import -------------------------------------------------------
+function exportServers() {
+  const payload = {
+    type: "system-forge", version: 1, exportedAt: new Date().toISOString(),
+    settings: { ...state.settings }, // AI endpoint + ssh-terminal (MCP) settings, including keys/tokens
+    servers: state.servers.map(({ id, ...rest }) => rest),
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = h("a", { href: url, download: `server-manager-${new Date().toISOString().slice(0, 10)}.json` });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+const importDlg = $("#import-dialog"), importForm = $("#import-form");
+function openImport() { importForm.reset(); $("#import-msg").textContent = ""; importDlg.showModal(); }
+$("#import-cancel").addEventListener("click", () => importDlg.close());
+$("#import-file").addEventListener("change", async (e) => { const f = e.target.files[0]; if (f) $("#import-text").value = await f.text(); });
+function applyImportedSettings(s) {
+  const clean = {};
+  if (s.provider === "anthropic" || s.provider === "openai") clean.provider = s.provider;
+  for (const k of ["url", "key", "model", "sshUrl", "sshKey"]) if (typeof s[k] === "string") clean[k] = s[k];
+  if (s.maxTokens != null && Number.isFinite(parseInt(s.maxTokens, 10))) clean.maxTokens = Math.max(1, parseInt(s.maxTokens, 10));
+  if (typeof s.autoRun === "boolean") clean.autoRun = s.autoRun;
+  if (Array.isArray(s.mcpServers)) clean.mcpServers = s.mcpServers.filter((m) => m && typeof m.url === "string").map((m) => ({ id: m.id || uid(), name: String(m.name || ""), url: String(m.url), key: typeof m.key === "string" ? m.key : "", enabled: m.enabled !== false }));
+  Object.assign(state.settings, clean);
+  saveSettings(); sshmcp.reset(); syncMcpClients(); loadSettingsForm(); reflectSettings();
+  return Object.keys(clean).length;
+}
+importForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  let raw;
+  try { raw = JSON.parse($("#import-text").value.trim()); }
+  catch { $("#import-msg").textContent = "That is not valid JSON."; return; }
+  const incoming = Array.isArray(raw) ? raw : Array.isArray(raw.servers) ? raw.servers : [];
+  const hasSettings = raw && !Array.isArray(raw) && raw.settings && typeof raw.settings === "object";
+  // settings
+  let settingsNote = "";
+  if (hasSettings && $("#import-settings").checked) { const n = applyImportedSettings(raw.settings); if (n) settingsNote = ` Settings restored.`; }
+  // servers
+  const clean = [];
+  for (const r of incoming) {
+    if (!r || !r.name || !r.host) continue;
+    clean.push({ name: String(r.name), host: String(r.host), username: r.username ? String(r.username) : "", port: r.port ? String(r.port) : "", authType: r.authType || "agent", keyPath: r.keyPath || "", password: r.password || "", privateKey: r.privateKey || "", passphrase: r.passphrase || "", description: r.description || "", groups: Array.isArray(r.groups) ? r.groups.map(String) : [], tags: Array.isArray(r.tags) ? r.tags.map(String) : [], os: r.os && typeof r.os === "object" ? r.os : undefined });
+  }
+  if (!clean.length && !settingsNote) { $("#import-msg").textContent = "Nothing to import — expected servers and/or settings."; return; }
+  if (clean.length) {
+    const mode = importForm.mode.value;
+    if (mode === "replace") { state.servers = clean.map((c) => Object.assign({ id: uid() }, c)); state.targets.clear(); }
+    else {
+      const byName = new Map(state.servers.map((s) => [s.name, s]));
+      for (const c of clean) { const ex = byName.get(c.name); if (ex) Object.assign(ex, c); else { const s = Object.assign({ id: uid() }, c); state.servers.push(s); byName.set(c.name, s); } }
+    }
+    saveServers(); saveTargets();
+  }
+  importDlg.close(); renderAll();
+}, false);
+$("#srv-export").addEventListener("click", exportServers);
+$("#srv-import").addEventListener("click", openImport);
+$("#set-export").addEventListener("click", exportServers);
+$("#set-import").addEventListener("click", openImport);
+$("#set-clear").addEventListener("click", () => { if (!confirm("Delete every server from this browser? Export first if you want a copy.")) return; state.servers = []; state.targets.clear(); saveServers(); saveTargets(); renderAll(); });
+
+// ============================================================================
+// Settings
+// ============================================================================
+function loadSettingsForm() {
+  const s = state.settings;
+  for (const r of document.querySelectorAll('input[name="provider"]')) r.checked = r.value === s.provider;
+  $("#set-url").value = s.url; $("#set-key").value = s.key; $("#set-model").value = s.model; $("#set-maxtokens").value = s.maxTokens;
+  $("#set-ssh-url").value = s.sshUrl; $("#set-ssh-key").value = s.sshKey; $("#set-ssh-autorun").checked = !!s.autoRun;
+  renderMcpList();
+  updateUrlPlaceholder();
+}
+// Editable list of extra MCP servers. Changes save as you type; Test connects and counts tools.
+function renderMcpList() {
+  const list = $("#mcp-list");
+  const servers = state.settings.mcpServers || (state.settings.mcpServers = []);
+  const save = () => { saveSettings(); syncMcpClients(); reflectSettings(); };
+  list.replaceChildren(...servers.map((srv) => {
+    const status = h("span", { class: "hint", style: "flex:1;min-width:0" });
+    const enabled = h("input", { type: "checkbox", title: "Enabled" }); enabled.checked = srv.enabled !== false;
+    enabled.addEventListener("change", () => { srv.enabled = enabled.checked; save(); });
+    const name = h("input", { placeholder: "label", spellcheck: "false", style: "flex:1;min-width:80px", value: srv.name || "" });
+    name.addEventListener("input", () => { srv.name = name.value; saveSettings(); });
+    const url = h("input", { type: "url", placeholder: "https://host/mcp", spellcheck: "false", value: srv.url || "" });
+    url.addEventListener("input", () => { srv.url = url.value.trim(); save(); });
+    const key = h("input", { type: "password", placeholder: "bearer token (optional)", autocomplete: "off", value: srv.key || "" });
+    key.addEventListener("input", () => { srv.key = key.value; save(); });
+    const test = h("button", { class: "btn small", type: "button" }, "Test");
+    test.addEventListener("click", async () => {
+      status.className = "hint"; status.textContent = "connecting…";
+      const c = createMcp(srv.name || "MCP");
+      try { await c.connect(srv.url.trim(), srv.key); const t = await c.listTools(); status.className = "hint"; status.textContent = `OK · ${t.length} tools`; }
+      catch (e) { status.className = "hint error"; status.textContent = e.message; }
+    });
+    const remove = h("button", { class: "link-btn danger", type: "button", title: "Remove" }, "✕");
+    remove.addEventListener("click", () => { state.settings.mcpServers = servers.filter((x) => x !== srv); save(); renderMcpList(); });
+    return h("div", { class: "mcp-item" },
+      h("div", { class: "mcp-head" }, enabled, name, test, remove),
+      url, key, status);
+  }));
+  if (!servers.length) list.replaceChildren(h("p", { class: "hint", text: "No extra MCP servers. The AI uses ssh-terminal's tools; add more here." }));
+}
+function provider() { return document.querySelector('input[name="provider"]:checked').value; }
+function updateUrlPlaceholder() {
+  const p = provider();
+  $("#set-url").placeholder = p === "anthropic" ? "https://api.anthropic.com" : "https://api.openai.com/v1";
+  $("#set-model").placeholder = p === "anthropic" ? "claude-3-5-sonnet-latest" : "gpt-4o-mini";
+}
+for (const r of document.querySelectorAll('input[name="provider"]')) r.addEventListener("change", updateUrlPlaceholder);
+$("#set-save").addEventListener("click", () => {
+  Object.assign(state.settings, { provider: provider(), url: $("#set-url").value.trim(), key: $("#set-key").value, model: $("#set-model").value.trim(), maxTokens: Math.max(1, parseInt($("#set-maxtokens").value, 10) || 1024) });
+  saveSettings(); reflectSettings();
+  $("#set-msg").textContent = "Saved."; setTimeout(() => ($("#set-msg").textContent = ""), 2000);
+});
+$("#set-test").addEventListener("click", async () => {
+  const msg = $("#set-msg"); msg.className = "hint"; msg.textContent = "Testing…";
+  const cfg = { provider: provider(), url: $("#set-url").value.trim(), key: $("#set-key").value, model: $("#set-model").value.trim(), maxTokens: 16 };
+  try {
+    let got = "";
+    await streamAI([{ role: "user", content: "Reply with the single word: OK" }], cfg, (d) => (got += d));
+    msg.className = "hint"; msg.textContent = "Connected. Reply: " + (got.trim().slice(0, 40) || "(empty)");
+  } catch (err) { msg.className = "hint error"; msg.textContent = "Failed: " + err.message; }
+});
+$("#set-ssh-save").addEventListener("click", () => {
+  Object.assign(state.settings, { sshUrl: $("#set-ssh-url").value.trim(), sshKey: $("#set-ssh-key").value.trim(), autoRun: $("#set-ssh-autorun").checked });
+  sshmcp.reset(); // force a fresh connection next time
+  saveSettings(); reflectSettings();
+  $("#set-ssh-msg").className = "hint"; $("#set-ssh-msg").textContent = "Saved."; setTimeout(() => ($("#set-ssh-msg").textContent = ""), 2000);
+});
+$("#set-ssh-test").addEventListener("click", async () => {
+  const msg = $("#set-ssh-msg"); msg.className = "hint"; msg.textContent = "Connecting…";
+  try {
+    sshmcp.reset();
+    await sshmcp.connect($("#set-ssh-url").value.trim(), $("#set-ssh-key").value.trim());
+    const all = await sshTools();
+    msg.className = "hint"; msg.textContent = `Connected. ${all.length} tools available to the AI.`;
+  } catch (err) { msg.className = "hint error"; msg.textContent = "Failed: " + err.message; }
+});
+$("#mcp-add").addEventListener("click", () => {
+  (state.settings.mcpServers || (state.settings.mcpServers = [])).push({ id: uid(), name: "", url: "", key: "", enabled: true });
+  saveSettings(); renderMcpList();
+});
+function reflectSettings() {
+  const s = state.settings, aiOk = s.url && s.key, canRun = s.sshUrl && s.sshKey;
+  $("#model-line").textContent = aiOk ? `${s.model || "model?"} · ${s.provider}${canRun ? " · can run commands" : ""}` : "No AI endpoint set";
+  const st = $("#ai-status"); st.querySelector(".dot").className = "dot " + (aiOk ? "ok" : "bad");
+  st.querySelector(".dot").className = "dot " + (aiOk && canRun ? "ok" : "bad");
+  st.querySelector("span:last-child").textContent = !aiOk ? "Set AI endpoint in Settings" : canRun ? "AI + ssh-terminal set" : "Set ssh-terminal in Settings";
+}
+
+// ============================================================================
+// Chat — streams from the configured endpoint
+// ============================================================================
+const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Does the prompt mention `term` as a whole token/phrase? Boundaries exclude . and - so dotted
+// hostnames, IPs and hyphenated group names (e.g. web-production, 10.0.0.5) match as a unit.
+function mentions(text, term) {
+  term = String(term).trim();
+  if (term.length < 2) return false;
+  return new RegExp("(^|[^a-z0-9_.-])" + escapeRe(term.toLowerCase()) + "([^a-z0-9_.-]|$)", "i").test(text);
+}
+// Groups and tags are matched only when written with a leading ~ (e.g. ~web-production, ~prod),
+// so common words don't sweep servers in by accident. Server names and hostnames still match bare.
+function mentionsTilde(text, term) {
+  term = String(term).trim();
+  if (!term) return false;
+  return new RegExp("~" + escapeRe(term.toLowerCase()) + "(?![a-z0-9_.-])", "i").test(text.toLowerCase());
+}
+/** Servers named in the prompt: groups/tags via ~name, servers/hosts by name. Map(id -> Set(reason)). */
+function detectInPrompt(text) {
+  const matched = new Map();
+  const add = (s, reason) => { if (!matched.has(s.id)) matched.set(s.id, new Set()); matched.get(s.id).add(reason); };
+  if (mentionsTilde(text, "any")) for (const s of state.servers) add(s, "all servers"); // ~any = every server
+  for (const g of allGroups()) if (mentionsTilde(text, g)) for (const s of state.servers) if (s.groups.includes(g)) add(s, "group " + g);
+  for (const t of allTags()) if (mentionsTilde(text, t)) for (const s of state.servers) if (s.tags.includes(t)) add(s, "tag " + t);
+  for (const s of state.servers) { if (mentions(text, s.name)) add(s, "name"); else if (s.host && mentions(text, s.host)) add(s, "host"); }
+  return matched;
+}
+/** The servers in scope for the AI: ticked in the sidebar plus any detected in the latest prompt. */
+function contextIds() {
+  const ids = new Set(state.targets);
+  for (const id of state.promptMatched) ids.add(id);
+  return ids;
+}
+
+function systemPrompt() {
+  const ids = contextIds();
+  const picked = state.servers.filter((s) => ids.has(s.id));
+  let ctx;
+  if (picked.length) {
+    const lines = picked.slice(0, 80).map((s) => `- ${s.name} — ${addr(s)} · OS: ${osLine(s)}${s.groups.length ? " · groups: " + s.groups.join(", ") : ""}${s.tags.length ? " · tags: " + s.tags.join(", ") : ""}${s.description ? " · " + s.description : ""}`);
+    ctx = `Servers in scope for this request (connect to each with ssh_connect {"profile":"<name>"} using the name shown):\n${lines.join("\n")}${picked.length > 80 ? `\n…and ${picked.length - 80} more` : ""}`;
+  } else ctx = `The user has ${state.servers.length} server(s) in their inventory but none are in scope. They can tick servers in the sidebar or name a server, tag or group in their message.`;
+  const how = sshmcp.connected()
+    ? `You can run commands on the user's servers through the ssh-terminal tools. Connect with ssh_connect {"profile":"<name>"} — it returns a connection whose id you then pass as connectionId to ssh_exec {"connectionId":"<id>","command":"..."} (set timeoutMs for slow commands); reuse the same connection for more commands on that server, or open a shell for stateful work. Credentials live in ssh-terminal — never ask for or print passwords or keys. Work on the servers in scope unless told otherwise. Prefer read-only commands; before anything that changes a server explain what and why; never reboot. When you have what you need, stop calling tools and summarize.`
+    : `You cannot connect or run commands yourself — give clear, safe guidance: exact commands to run and what to check. Prefer non-destructive steps and call out anything risky.`;
+  const osRule = `Each server lists its OS and version — TAILOR every command to it and never run one that does not exist on that OS/version. Package managers by family: apt/apt-get (Debian, Ubuntu), dnf or yum (RHEL, CentOS, Fedora, Rocky, AlmaLinux, Amazon, Oracle), zypper (openSUSE, SLES), apk (Alpine), pacman (Arch), pkg (FreeBSD), pkg_add (OpenBSD), brew (macOS), pkg/pkgutil (Solaris/illumos). Prefer systemctl on systemd distros, service/rc on others. If a server's OS shows "unknown", find it out first (cat /etc/os-release; uname -srm) before assuming.`;
+  const imgRule = `When a tool returns a chart URL, include it in your report with a short bold label before each — it renders inline automatically, no special syntax needed. A .png/.svg/.jpg URL shows as a static image; a .html URL shows as an interactive, zoomable chart. Prefer the interactive .html form when the tool offers one.`;
+  return `You are the operations assistant inside System Forge. ${how}\n\n${osRule}\n\n${imgRule}\n\n${ctx}`;
+}
+
+// An OpenAI-compatible URL may actually point at Anthropic (its OpenAI-compat endpoint at
+// api.anthropic.com/v1). Anthropic requires this header to allow direct browser calls, so add it
+// whenever the host is Anthropic — otherwise the browser's CORS preflight is rejected.
+function openaiHeaders(base, key) {
+  const headers = { "content-type": "application/json", authorization: "Bearer " + key };
+  if (/anthropic\.com/i.test(base)) { headers["anthropic-dangerous-direct-browser-access"] = "true"; headers["anthropic-version"] = "2023-06-01"; }
+  return headers;
+}
+async function streamAI(messages, cfg, onDelta, signal) {
+  if (!cfg.url || !cfg.key) throw new Error("Set the AI server URL and key in Settings first.");
+  const base = cfg.url.replace(/\/+$/, "");
+  let url, headers, body;
+  if (cfg.provider === "anthropic") {
+    url = base + "/v1/messages";
+    headers = { "content-type": "application/json", "x-api-key": cfg.key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" };
+    const sys = messages.find((m) => m.role === "system");
+    body = { model: cfg.model, max_tokens: cfg.maxTokens || 1024, stream: true, system: sys ? sys.content : undefined, messages: messages.filter((m) => m.role !== "system") };
+  } else {
+    url = base + "/chat/completions";
+    headers = openaiHeaders(base, cfg.key);
+    body = { model: cfg.model, stream: true, messages, max_tokens: cfg.maxTokens || undefined };
+  }
+  const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal });
+  if (!res.ok || !res.body) { const t = await res.text().catch(() => ""); throw new Error(`${res.status} ${res.statusText}${t ? " — " + t.slice(0, 200) : ""}`); }
+  const reader = res.body.getReader(), dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+      if (!line.startsWith("data:")) continue;
+      const data = line.slice(5).trim();
+      if (data === "[DONE]") return;
+      let json; try { json = JSON.parse(data); } catch { continue; }
+      if (cfg.provider === "anthropic") { if (json.type === "content_block_delta" && json.delta && json.delta.text) onDelta(json.delta.text); }
+      else { const d = json.choices && json.choices[0] && json.choices[0].delta && json.choices[0].delta.content; if (d) onDelta(d); }
+    }
+  }
+}
+
+function renderChat() {
+  const inner = $("#feed-inner");
+  inner.replaceChildren(...state.chat.map(msgNode));
+  if (!state.chat.length) {
+    const s = state.settings;
+    const msg = !s.url || !s.key ? "Set your AI endpoint in Settings, then ask about your servers here."
+      : s.sshUrl && s.sshKey ? "Ask Claude to do something on your servers. Select some in the sidebar first; it can connect and run commands."
+      : "Set the ssh-terminal MCP URL and token in Settings (Command execution), then ask Claude to work on your servers.";
+    inner.append(h("div", { class: "panel-empty", text: msg }));
+  }
+  $("#feed").scrollTop = $("#feed").scrollHeight;
+}
+function msgNode(m) {
+  if (m.role === "notice") return h("div", { class: "notice" + (m.err ? " err" : ""), text: m.content });
+  const node = h("div", { class: "msg " + m.role }, h("div", { class: "who", text: m.role === "user" ? "You" : "AI" }));
+  const body = h("div", { class: "body" });
+  if (m.content) {
+    if (m.role === "assistant") { const md = h("div", { class: "md" }); md.innerHTML = mdToHtml(m.content); body.append(md); }
+    else body.append(document.createTextNode(m.content));
+  }
+  if (m.role === "user" && m.ctxCount) body.append(h("div", { class: "ctx-note", text: `↳ context: ${m.ctxCount} server${m.ctxCount === 1 ? "" : "s"}${m.ctxReasons && m.ctxReasons.length ? " (" + m.ctxReasons.join(", ") + ")" : ""}` }));
+  for (const t of m.tools || []) body.append(toolCard(t));
+  node.append(body);
+  return node;
+}
+function toolCard(t) {
+  const cmd = t.args && (t.args.command || t.args.cmd);
+  const target = t.args && (t.args.profile || t.args.host || t.args.connectionId || t.args.sessionId);
+  return h("div", { class: "tool" + (t.isError ? " err" : "") },
+    h("div", { class: "tool-head", text: t.name + (target ? " · " + target : "") }),
+    cmd ? h("pre", { class: "tool-cmd", text: cmd }) : null,
+    t.done ? h("pre", { class: "tool-out", text: t.result || "(no output)" }) : h("pre", { class: "tool-out", text: "running…" }));
+}
+// Small, self-contained, XSS-safe Markdown -> HTML. Every text run is HTML-escaped before any
+// tag is emitted, and only a fixed set of safe tags/attributes is produced, so model output
+// cannot inject markup. Handles headings, bold/italic, inline code, fenced code, links, lists,
+// tables, blockquotes and rules — the shapes an assistant actually uses.
+function mdToHtml(src) {
+  const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // The URL char class already excludes quotes/brackets, so it's safe in an attribute; only undo
+  // the HTML-escaping of & for the actual src. Image shown inline and linked to the full file.
+  const img = (url, alt) => { const u = url.replace(/&amp;/g, "&"); const a = esc(alt || ""); return `<a href="${u}" target="_blank" rel="noopener noreferrer"><img class="md-img" src="${u}" alt="${a}" title="${a}" loading="lazy"></a>`; };
+  // ![label](url): a .html/.htm url becomes a sandboxed, interactive iframe (hover/zoom/pan);
+  // anything else is shown as a static image. Scripts run isolated in the chart's own origin and
+  // can't reach this page (cross-origin). A link opens the full view.
+  const embed = (url, alt) => {
+    const u = url.replace(/&amp;/g, "&"), a = esc(alt || "");
+    if (/\.html?(?:[?#]|$)/i.test(u)) return `<span class="md-embed"><iframe class="md-iframe" src="${u}" sandbox="allow-scripts allow-same-origin allow-popups allow-downloads" loading="lazy" title="${a}"></iframe><a class="md-embed-open" href="${u}" target="_blank" rel="noopener noreferrer">⤢ open${a ? " " + a : ""}</a></span>`;
+    return img(u, alt);
+  };
+  const IMG_EXT = "(?:png|jpe?g|gif|webp|svg|bmp|avif)";
+  const inline = (s) => String(s).split(/(`[^`]+`)/g).map((p) =>
+    p.length > 1 && p.startsWith("`") && p.endsWith("`")
+      ? `<code>${esc(p.slice(1, -1))}</code>`
+      : esc(p)
+          .replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>")
+          .replace(/(^|[\s(])\*([^*\s][^*\n]*?)\*(?=[\s).,;:!?]|$)/g, "$1<em>$2</em>")
+          .replace(/!\[([^\]\n]*)\]\((https?:\/\/[^\s)"'<>]+)\)/g, (m, alt, url) => embed(url, alt)) // ![alt](url) → image or interactive iframe
+          .replace(new RegExp(`\\[([^\\]\\n]+)\\]\\((https?://[^\\s)"'<>]+\\.${IMG_EXT})\\)`, "gi"), (m, txt, url) => img(url, txt)) // [label](img.png)
+          .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)"'<>]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>') // ordinary link
+          .replace(new RegExp(`(^|[\\s(])(https?://[^\\s)"'<>]+\\.${IMG_EXT})(?=[\\s).,;:!?]|$)`, "gi"), (m, pre, url) => pre + img(url, "")) // bare image URL
+          .replace(/(^|[\s(])(https?:\/\/[^\s)"'<>]+\.html?(?:[?#][^\s)"'<>]*)?)(?=[\s).,;:!?]|$)/gi, (m, pre, url) => pre + embed(url, "")) // bare .html URL → interactive iframe
+  ).join("");
+  const cells = (line) => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+  const lines = String(src).replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^\s*```/.test(line)) {
+      const buf = []; i++;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]);
+      i++;
+      out.push(`<pre class="md-code"><code>${esc(buf.join("\n"))}</code></pre>`);
+      continue;
+    }
+    const hm = line.match(/^(#{1,6})\s+(.*)$/);
+    if (hm) { out.push(`<h${hm[1].length} class="md-h">${inline(hm[2].trim())}</h${hm[1].length}>`); i++; continue; }
+    if (/^\s*([-*_])\1{2,}\s*$/.test(line)) { out.push("<hr>"); i++; continue; }
+    if (/\|/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/.test(lines[i + 1])) {
+      const header = cells(line); i += 2; const rows = [];
+      while (i < lines.length && /\|/.test(lines[i]) && lines[i].trim()) rows.push(cells(lines[i++]));
+      out.push(`<table class="md-table"><thead><tr>${header.map((c) => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`);
+      continue;
+    }
+    if (/^\s*>\s?/.test(line)) {
+      const buf = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ""));
+      out.push(`<blockquote>${inline(buf.join(" "))}</blockquote>`);
+      continue;
+    }
+    if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
+      const ordered = /^\s*\d+[.)]\s+/.test(line);
+      const items = [];
+      while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*([-*+]|\d+[.)])\s+/, ""));
+      const tag = ordered ? "ol" : "ul";
+      out.push(`<${tag} class="md-list">${items.map((it) => `<li>${inline(it)}</li>`).join("")}</${tag}>`);
+      continue;
+    }
+    if (!line.trim()) { i++; continue; }
+    const buf = [line]; i++;
+    while (i < lines.length && lines[i].trim() && !/^\s*(#{1,6}\s|```|>\s?|([-*+]|\d+[.)])\s)/.test(lines[i])) buf.push(lines[i++]);
+    out.push(`<p>${inline(buf.join(" "))}</p>`);
+  }
+  return out.join("");
+}
+
+const prompt = $("#prompt");
+
+// ---- "~" autocomplete for groups and tags ----------------------------------
+let acItems = [], acIndex = -1, acStart = -1;
+function acToken() {
+  const upto = prompt.value.slice(0, prompt.selectionStart);
+  const m = upto.match(/(^|\s)~([a-zA-Z0-9_.-]*)$/);
+  return m ? { start: prompt.selectionStart - m[2].length - 1, partial: m[2] } : null;
+}
+function updateAC() {
+  const tok = acToken();
+  if (!tok) return closeAC();
+  const q = tok.partial.toLowerCase();
+  const list = [
+    { name: "any", kind: "all servers", count: state.servers.length },
+    ...allGroups().map((name) => ({ name, kind: "group", count: state.servers.filter((s) => s.groups.includes(name)).length })),
+    ...allTags().map((name) => ({ name, kind: "tag", count: state.servers.filter((s) => s.tags.includes(name)).length })),
+  ].filter((x) => !q || x.name.toLowerCase().includes(q));
+  list.sort((a, b) => (b.name.toLowerCase().startsWith(q) - a.name.toLowerCase().startsWith(q)) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  acItems = list.slice(0, 8); acStart = tok.start; acIndex = 0;
+  if (!acItems.length) return closeAC();
+  renderAC();
+}
+function renderAC() {
+  const box = $("#ac");
+  box.replaceChildren(...acItems.map((x, i) => {
+    const el = h("div", { class: "ac-item" + (i === acIndex ? " on" : "") },
+      h("span", { class: "ac-name" }, "~", h("b", { text: x.name })),
+      h("span", { class: "ac-meta", text: `${x.kind} · ${x.count}` }));
+    el.addEventListener("mousedown", (e) => { e.preventDefault(); acceptAC(i); });
+    return el;
+  }));
+  box.hidden = false;
+}
+function closeAC() { acItems = []; acIndex = -1; acStart = -1; $("#ac").hidden = true; }
+function acceptAC(i) {
+  const x = acItems[i]; if (!x) return;
+  const before = prompt.value.slice(0, acStart), after = prompt.value.slice(prompt.selectionStart);
+  const insert = "~" + x.name + " ";
+  prompt.value = before + insert + after;
+  const caret = (before + insert).length;
+  closeAC(); prompt.focus(); prompt.setSelectionRange(caret, caret);
+  prompt.style.height = "auto"; prompt.style.height = Math.min(200, prompt.scrollHeight) + "px";
+  renderTargets();
+}
+const acOpen = () => !$("#ac").hidden && acItems.length;
+
+prompt.addEventListener("input", () => {
+  prompt.style.height = "auto"; prompt.style.height = Math.min(200, prompt.scrollHeight) + "px";
+  updateAC();
+  clearTimeout(prompt._t); prompt._t = setTimeout(renderTargets, 150);
+});
+prompt.addEventListener("keydown", (e) => {
+  if (acOpen()) {
+    if (e.key === "ArrowDown") { e.preventDefault(); acIndex = (acIndex + 1) % acItems.length; renderAC(); return; }
+    if (e.key === "ArrowUp") { e.preventDefault(); acIndex = (acIndex - 1 + acItems.length) % acItems.length; renderAC(); return; }
+    if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); acceptAC(acIndex); return; }
+    if (e.key === "Escape") { e.preventDefault(); closeAC(); return; }
+  }
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#composer").requestSubmit(); }
+});
+prompt.addEventListener("blur", () => setTimeout(closeAC, 120));
+prompt.addEventListener("click", updateAC);
+$("#stop").addEventListener("click", () => { state.abort?.abort(); });
+
+// ---- ssh-terminal MCP client (minimal StreamableHTTP over fetch) -----------
+// A minimal Streamable-HTTP MCP client. One per server (ssh-terminal and any added in Settings).
+function createMcp(label) {
+  return {
+    label, url: null, key: null, sessionId: null, protocol: "2025-06-18", nextId: 1, ready: false, tools: null,
+    _lock: Promise.resolve(),
+    connected() { return this.ready; },
+    reset() { this.ready = false; this.sessionId = null; this.tools = null; },
+    // One StreamableHTTP session can't safely carry overlapping requests from the browser, so every
+    // call is queued behind the previous one — concurrent callers just run one at a time.
+    rpc(method, params, expectResponse = true) {
+      const result = this._lock.then(() => this._send(method, params, expectResponse));
+      this._lock = result.then(() => {}, () => {});
+      return result;
+    },
+    async _send(method, params, expectResponse = true) {
+      const id = expectResponse ? this.nextId++ : undefined;
+      const payload = { jsonrpc: "2.0", method };
+      if (params !== undefined) payload.params = params;
+      if (id !== undefined) payload.id = id;
+      const headers = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+      if (this.key) headers.authorization = "Bearer " + this.key;
+      if (this.sessionId) headers["mcp-session-id"] = this.sessionId;
+      if (this.ready) headers["mcp-protocol-version"] = this.protocol;
+      const res = await fetch(this.url, { method: "POST", headers, body: JSON.stringify(payload) });
+      const sid = res.headers.get("mcp-session-id"); if (sid) this.sessionId = sid;
+      if (!expectResponse) { try { await res.body?.cancel(); } catch {} return null; }
+      if (!res.ok) { const t = await res.text().catch(() => ""); throw new Error(`${this.label} ${method} ${res.status}${t ? ": " + t.slice(0, 160) : ""}`); }
+      const ct = res.headers.get("content-type") || "";
+      const msg = ct.includes("text/event-stream") ? await rpcFromSSE(res.body, id) : await res.json();
+      if (msg.error) throw new Error(`${this.label}: ${msg.error.message || JSON.stringify(msg.error)}`);
+      return msg.result;
+    },
+    async connect(url, key) {
+      if (!url) throw new Error(`Set the ${this.label} URL in Settings.`);
+      this.url = url; this.key = key; this.reset(); this.nextId = 1;
+      const init = await this.rpc("initialize", { protocolVersion: this.protocol, capabilities: {}, clientInfo: { name: "server-manager-html", version: "1" } });
+      if (init && init.protocolVersion) this.protocol = init.protocolVersion;
+      this.ready = true;
+      await this.rpc("notifications/initialized", undefined, false);
+      return init;
+    },
+    async listTools() { if (!this.tools) this.tools = (await this.rpc("tools/list", {})).tools || []; return this.tools; },
+    async callTool(name, args) {
+      const r = await this.rpc("tools/call", { name, arguments: args || {} });
+      const text = (r.content || []).map((b) => (b.type === "text" ? b.text : `[${b.type}]`)).join("\n");
+      return { text, isError: !!r.isError };
+    },
+  };
+}
+const sshmcp = createMcp("ssh-terminal");
+async function rpcFromSSE(stream, wantId) {
+  const reader = stream.getReader(), dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const evt = buf.slice(0, i); buf = buf.slice(i + 2);
+      for (const line of evt.split("\n")) {
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim(); if (!data) continue;
+        let json; try { json = JSON.parse(data); } catch { continue; }
+        if (json.id === wantId && (json.result !== undefined || json.error !== undefined)) { try { await reader.cancel(); } catch {} return json; }
+      }
+    }
+  }
+  throw new Error("MCP stream ended without a response");
+}
+
+// Which ssh-terminal tools the AI may use: read, connect, exec, shells, sftp read. Not host/secret
+// management, config import, forwards, reboot or the safety switch.
+const SSH_TOOL_ALLOW = [/^ssh_list_(hosts|connections)$/, /^ssh_(connect|reconnect|disconnect)$/, /^ssh_exec$/, /^ssh_shell_/, /^sftp_(list|read|download)$/, /^ssh_hostkey_(list|lookup)$/];
+const SSH_TOOL_CONFIRM = new Set(["ssh_exec", "ssh_connect", "ssh_shell_open", "ssh_shell_run", "ssh_shell_write", "sftp_download"]);
+async function sshTools() { return (await sshmcp.listTools()).filter((t) => SSH_TOOL_ALLOW.some((re) => re.test(t.name))); }
+
+// ---- additional MCP servers (added in Settings) ----------------------------
+const mcpClients = new Map(); // server id -> client
+function mcpServersCfg() { return (state.settings.mcpServers || []).filter((s) => s && s.url && s.enabled !== false); }
+function syncMcpClients() {
+  const want = new Set(mcpServersCfg().map((s) => s.id));
+  for (const id of [...mcpClients.keys()]) if (!want.has(id)) mcpClients.delete(id);
+  for (const s of mcpServersCfg()) if (!mcpClients.has(s.id)) mcpClients.set(s.id, createMcp(s.name || "MCP"));
+}
+// Build the AI's toolset: ssh-terminal's allow-listed tools plus every enabled MCP server's tools,
+// namespaced so names can't collide. route maps the AI-visible name -> { client, realName, confirm }.
+async function buildToolset(notes) {
+  const aiTools = [], route = new Map();
+  if (sshmcp.connected()) for (const t of await sshTools()) { aiTools.push(t); route.set(t.name, { client: sshmcp, realName: t.name, confirm: SSH_TOOL_CONFIRM.has(t.name) }); }
+  const cfg = mcpServersCfg();
+  for (let i = 0; i < cfg.length; i++) {
+    const s = cfg[i], client = mcpClients.get(s.id);
+    if (!client) continue;
+    try {
+      if (!client.connected()) await client.connect(s.url, s.key);
+      for (const t of await client.listTools()) {
+        const aiName = ("mcp" + i + "_" + t.name).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
+        const readOnly = t.annotations && t.annotations.readOnlyHint === true;
+        aiTools.push({ name: aiName, description: `[${s.name || "MCP"}] ${t.description || ""}`.slice(0, 1024), inputSchema: t.inputSchema });
+        route.set(aiName, { client, realName: t.name, confirm: !readOnly });
+      }
+    } catch (e) { if (notes) notes.push(`⚠ MCP server "${s.name || s.url}" unreachable: ${e.message}`); }
+  }
+  return { aiTools, route };
+}
+
+// ---- OS / flavor fingerprinting --------------------------------------------
+// One read-only command that works across most *nix: kernel/arch from uname, distro from
+// /etc/os-release (Debian/Ubuntu/RHEL/Fedora/Rocky/Alma/CentOS/Amazon/Oracle/SUSE/Alpine/Arch/…),
+// plus fallbacks for macOS, old RHEL, Alpine and the BSDs.
+// Wrapped in `sh -c` so it runs under POSIX sh regardless of the login shell (zsh, fish, …): a
+// bare login shell like zsh does "equals-expansion" on a word starting with "=", which would
+// swallow ==MARKER== tokens. Markers avoid any shell-special leading character.
+const OS_DETECT_CMD = "sh -c 'uname -srm; echo __OSREL__; cat /etc/os-release 2>/dev/null; echo __SWVERS__; sw_vers 2>/dev/null; echo __RH__; cat /etc/redhat-release 2>/dev/null; echo __ALP__; cat /etc/alpine-release 2>/dev/null; echo __FB__; freebsd-version 2>/dev/null; echo __END__'";
+const KERNEL_FAMILY = { Linux: "linux", Darwin: "macos", FreeBSD: "freebsd", OpenBSD: "openbsd", NetBSD: "netbsd", DragonFly: "dragonfly", SunOS: "solaris", AIX: "aix", GNU: "hurd" };
+const osFailed = new Set(); // server ids whose detection failed this session (don't hammer)
+
+function extractStdout(text) {
+  try { const j = JSON.parse(text); if (j && typeof j === "object") { if (typeof j.stdout === "string") return j.stdout + (j.stderr ? "\n" + j.stderr : ""); if (typeof j.output === "string") return j.output; } } catch {}
+  return text;
+}
+function section(out, marker, next) { const a = out.indexOf(marker); if (a < 0) return ""; const start = a + marker.length; const end = next ? out.indexOf(next, start) : -1; return out.slice(start, end < 0 ? out.length : end).trim(); }
+function parseOS(out) {
+  const os = { family: "", id: "", version: "", pretty: "", kernel: "", arch: "", at: Date.now() };
+  const uname = (out.split("__OSREL__")[0] || "").trim().split("\n")[0].trim().split(/\s+/);
+  if (uname[0]) { os.family = KERNEL_FAMILY[uname[0]] || uname[0].toLowerCase(); os.kernel = uname[1] || ""; os.arch = uname[2] || ""; }
+  const osrel = section(out, "__OSREL__", "__SWVERS__"), swvers = section(out, "__SWVERS__", "__RH__"), rh = section(out, "__RH__", "__ALP__"), alp = section(out, "__ALP__", "__FB__"), fb = section(out, "__FB__", "__END__");
+  if (osrel) {
+    const kv = {};
+    for (const line of osrel.split("\n")) { const m = line.match(/^([A-Z0-9_]+)=(.*)$/); if (m) kv[m[1]] = m[2].replace(/^["']|["']$/g, ""); }
+    if (kv.ID) os.id = kv.ID.toLowerCase();
+    if (kv.VERSION_ID) os.version = kv.VERSION_ID;
+    if (kv.PRETTY_NAME) os.pretty = kv.PRETTY_NAME;
+    if (!os.family) os.family = "linux";
+  }
+  if (!os.id && os.family === "macos" && swvers) { const v = (swvers.match(/ProductVersion:\s*(\S+)/) || [])[1] || ""; os.id = "macos"; os.version = v; os.pretty = "macOS " + v; }
+  if (!os.id && rh) { os.pretty = rh; os.version = (rh.match(/(\d+(?:\.\d+)*)/) || [])[1] || ""; os.id = /centos/i.test(rh) ? "centos" : /fedora/i.test(rh) ? "fedora" : /rocky/i.test(rh) ? "rocky" : /alma/i.test(rh) ? "almalinux" : "rhel"; os.family = os.family || "linux"; }
+  if (!os.id && alp) { os.id = "alpine"; os.version = alp.trim(); os.pretty = "Alpine Linux " + alp.trim(); os.family = os.family || "linux"; }
+  if (os.family === "freebsd" && !os.version && fb) os.version = fb.trim();
+  if (!os.pretty) os.pretty = [os.id || os.family, os.version].filter(Boolean).join(" ") || os.family || "unknown";
+  return os;
+}
+async function detectOS(profileName) {
+  const c = await sshmcp.callTool("ssh_connect", { profile: profileName, reuse: true });
+  if (c.isError) throw new Error(c.text || "connect failed");
+  let connId; try { connId = JSON.parse(c.text).connection.id; } catch { throw new Error("could not read the connection id"); }
+  const r = await sshmcp.callTool("ssh_exec", { connectionId: connId, command: OS_DETECT_CMD, timeoutMs: 25000 });
+  if (r.isError) throw new Error((r.text || "exec failed").slice(0, 160));
+  return parseOS(extractStdout(r.text));
+}
+/** Store a detected OS on a server and reflect its distro id + version into the tags. */
+function storeOS(server, os) {
+  const old = server.os ? [server.os.id, server.os.version, server.os.family].filter(Boolean) : [];
+  server.os = os;
+  server.tags = server.tags.filter((t) => !old.includes(t));
+  for (const t of [os.id || os.family, os.version].filter(Boolean)) if (!server.tags.includes(t)) server.tags.push(t);
+  saveServers();
+}
+function osLine(s) { return s.os ? `${s.os.pretty} [${s.os.family}${s.os.arch ? "/" + s.os.arch : ""}${s.os.kernel ? ", kernel " + s.os.kernel : ""}]` : "unknown"; }
+
+// Rebuild provider-specific messages from the stored, provider-agnostic transcript.
+function toOpenAIMessages(items) {
+  const out = [{ role: "system", content: systemPrompt() }];
+  for (const it of items) {
+    if (it.role === "notice") continue;
+    if (it.role === "user") { out.push({ role: "user", content: it.content }); continue; }
+    const msg = { role: "assistant", content: it.content || null };
+    if (it.tools && it.tools.length) msg.tool_calls = it.tools.map((t) => ({ id: t.id, type: "function", function: { name: t.name, arguments: JSON.stringify(t.args || {}) } }));
+    out.push(msg);
+    for (const t of it.tools || []) out.push({ role: "tool", tool_call_id: t.id, content: t.result ?? "" });
+  }
+  return out;
+}
+function toAnthropicMessages(items) {
+  const out = [];
+  for (const it of items) {
+    if (it.role === "notice") continue;
+    if (it.role === "user") { out.push({ role: "user", content: it.content }); continue; }
+    const blocks = [];
+    if (it.content) blocks.push({ type: "text", text: it.content });
+    for (const t of it.tools || []) blocks.push({ type: "tool_use", id: t.id, name: t.name, input: t.args || {} });
+    out.push({ role: "assistant", content: blocks.length ? blocks : (it.content || "") });
+    if (it.tools && it.tools.length) out.push({ role: "user", content: it.tools.map((t) => ({ type: "tool_result", tool_use_id: t.id, content: t.result ?? "", is_error: !!t.isError })) });
+  }
+  return out;
+}
+const safeParse = (s) => { try { return typeof s === "string" ? JSON.parse(s || "{}") : (s || {}); } catch { return {}; } };
+const errText = async (res) => { const t = await res.text().catch(() => ""); return `${res.status} ${res.statusText}${t ? " — " + t.slice(0, 200) : ""}`; };
+
+// One non-streaming model call. Returns { text, toolCalls:[{id,name,args}] }.
+async function callModel(items, tools, signal) {
+  const s = state.settings, base = s.url.replace(/\/+$/, "");
+  if (s.provider === "anthropic") {
+    const body = { model: s.model, max_tokens: s.maxTokens || 1024, system: systemPrompt(), messages: toAnthropicMessages(items) };
+    if (tools.length) body.tools = tools.map((t) => ({ name: t.name, description: t.description || "", input_schema: t.inputSchema || { type: "object", properties: {} } }));
+    const res = await fetch(base + "/v1/messages", { method: "POST", headers: { "content-type": "application/json", "x-api-key": s.key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" }, body: JSON.stringify(body), signal });
+    if (!res.ok) throw new Error(await errText(res));
+    const j = await res.json();
+    return {
+      text: (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join(""),
+      toolCalls: (j.content || []).filter((b) => b.type === "tool_use").map((b) => ({ id: b.id, name: b.name, args: b.input || {} })),
+    };
+  }
+  const body = { model: s.model, messages: toOpenAIMessages(items), max_tokens: s.maxTokens || undefined };
+  if (tools.length) { body.tools = tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description || "", parameters: t.inputSchema || { type: "object", properties: {} } } })); body.tool_choice = "auto"; }
+  const res = await fetch(base + "/chat/completions", { method: "POST", headers: openaiHeaders(base, s.key), body: JSON.stringify(body), signal });
+  if (!res.ok) throw new Error(await errText(res));
+  const m = ((await res.json()).choices?.[0]?.message) || {};
+  return { text: m.content || "", toolCalls: (m.tool_calls || []).map((tc) => ({ id: tc.id, name: tc.function.name, args: safeParse(tc.function.arguments) })) };
+}
+
+const MAX_STEPS = 16;
+const RESULT_CAP = 24000; // chars of tool output fed back to the model / stored
+function pushAssistant(text) { state.chat.push({ role: "assistant", content: text, tools: [] }); saveChat(); renderChat(); }
+
+$("#composer").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = prompt.value.trim();
+  if (!text || state.running) return;
+  const s = state.settings, err = $("#chat-error"); err.hidden = true;
+  if (!s.url || !s.key) { err.hidden = false; err.textContent = "Set your AI endpoint in Settings first."; showView("settings"); return; }
+  if (!s.sshUrl || !s.sshKey) { err.hidden = false; err.textContent = "Set the ssh-terminal MCP URL and token in Settings (Command execution) first."; showView("settings"); return; }
+  // Detect servers named in the prompt (group, tag, name or host) and fold them into context.
+  // Sticky: a prompt with no match keeps the previous scope (so "...on these servers" still works).
+  const detected = detectInPrompt(text);
+  if (detected.size) state.promptMatched = new Set(detected.keys());
+  const reasons = [...new Set([].concat(...[...detected.values()].map((set) => [...set])))].filter((r) => r !== "name" && r !== "host");
+  const ctxCount = state.servers.filter((x) => contextIds().has(x.id)).length;
+  state.chat.push({ role: "user", content: text, ctxCount, ctxReasons: reasons });
+  saveChat(); renderChat();
+  prompt.value = ""; prompt.style.height = "auto"; renderTargets();
+  setRunning(true);
+  const ctrl = new AbortController(); state.abort = ctrl;
+  try {
+    try { if (!sshmcp.connected()) await sshmcp.connect(s.sshUrl, s.sshKey); reflectSettings(); }
+    catch (ce) { throw new Error(`Could not reach ssh-terminal (${ce.message}). Check Command execution in Settings, then send again.`); }
+    // Fingerprint any in-scope server whose OS we don't know yet, so the AI tailors commands to it.
+    if (sshmcp.connected()) {
+      const need = state.servers.filter((x) => contextIds().has(x.id) && !x.os && !osFailed.has(x.id));
+      for (const srv of need) {
+        if (ctrl.signal.aborted) break;
+        const note = { role: "notice", content: `🔎 Detecting OS on ${srv.name}…` };
+        state.chat.push(note); renderChat();
+        try { const os = await detectOS(srv.name); storeOS(srv, os); note.content = `🔎 ${srv.name}: ${os.pretty} (${os.family}${os.arch ? ", " + os.arch : ""})`; renderSidebar(); }
+        catch (de) { osFailed.add(srv.id); note.content = `🔎 ${srv.name}: couldn't detect OS (${de.message})`; note.err = true; }
+        saveChat(); renderChat();
+      }
+    }
+    // Assemble tools from ssh-terminal and any added MCP servers.
+    syncMcpClients();
+    const toolNotes = [];
+    const { aiTools, route } = await buildToolset(toolNotes);
+    for (const n of toolNotes) pushAssistant(n);
+    for (let step = 0; step < MAX_STEPS; step++) {
+      if (ctrl.signal.aborted) break;
+      const { text: out, toolCalls } = await callModel(state.chat, aiTools, ctrl.signal);
+      const item = { role: "assistant", content: out || "", tools: [] };
+      state.chat.push(item); saveChat(); renderChat();
+      if (!toolCalls.length) { if (!item.content) item.content = "(no response)"; break; }
+      for (const tc of toolCalls) {
+        const rec = { id: tc.id, name: tc.name, args: tc.args, result: "", isError: false, done: false };
+        item.tools.push(rec); renderChat();
+        const rt = route.get(tc.name);
+        if (!rt) { rec.result = "Unknown tool: " + tc.name; rec.isError = true; rec.done = true; saveChat(); renderChat(); continue; }
+        if (!s.autoRun && rt.confirm) {
+          const where = tc.args.profile || tc.args.host || tc.args.connectionId || tc.args.sessionId || "";
+          const what = tc.args.command || tc.args.cmd || JSON.stringify(tc.args).slice(0, 300);
+          if (!confirm(`Run ${rt.realName}${where ? " on " + where : ""}?\n\n${what}`)) { rec.result = "Declined by the user."; rec.isError = true; rec.done = true; renderChat(); continue; }
+        }
+        try { const r = await rt.client.callTool(rt.realName, tc.args); rec.result = (r.text || "(no output)").slice(0, RESULT_CAP); rec.isError = r.isError; }
+        catch (te) { rec.result = "Error: " + te.message; rec.isError = true; }
+        rec.done = true; saveChat(); renderChat();
+      }
+    }
+  } catch (ex) {
+    pushAssistant("⚠ " + (ex.name === "AbortError" ? "Stopped." : ex.message));
+  } finally {
+    setRunning(false); state.abort = null; saveChat(); renderChat();
+  }
+});
+function setRunning(on) { state.running = on; $("#send").hidden = on; $("#stop").hidden = !on; }
+// New chat / clear via double-click on the Chat tab
+$('#views [data-view="chat"]').addEventListener("dblclick", () => { if (confirm("Clear this conversation?")) { state.chat = []; saveChat(); renderChat(); } });
+
+// ============================================================================
+// Boot
+// ============================================================================
+function renderAll() { renderSidebar(); if (state.view === "servers") renderServers(); reflectSettings(); }
+loadSettingsForm();
+renderAll();
+renderChat();
+reflectSettings();
+</script>
+</body>
+</html>
