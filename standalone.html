@@ -516,7 +516,7 @@ const store = {
 const titleFrom = (text) => { const t = String(text || "").replace(/\s+/g, " ").trim(); return t.length > 40 ? t.slice(0, 39) + "…" : t || "New chat"; };
 function newChat() {
   const now = Date.now();
-  return { id: uid().slice(0, 8), title: "New chat", createdAt: now, updatedAt: now, items: [], cut: 0, summary: "", matched: [], measured: null };
+  return { id: uid().slice(0, 8), title: "New chat", createdAt: now, updatedAt: now, items: [], cut: 0, summary: "", matched: [], measured: null, loadedMcp: [] };
 }
 function loadChats() {
   const chats = [];
@@ -926,7 +926,7 @@ function applyImportedSettings(s) {
   if (s.maxTokens != null && Number.isFinite(parseInt(s.maxTokens, 10))) clean.maxTokens = Math.max(1, parseInt(s.maxTokens, 10));
   if (s.ctxWindow != null && Number.isFinite(parseInt(s.ctxWindow, 10))) clean.ctxWindow = Math.max(0, parseInt(s.ctxWindow, 10));
   if (typeof s.autoRun === "boolean") clean.autoRun = s.autoRun;
-  if (Array.isArray(s.mcpServers)) clean.mcpServers = s.mcpServers.filter((m) => m && typeof m.url === "string").map((m) => ({ id: m.id || uid(), name: String(m.name || ""), url: String(m.url), key: typeof m.key === "string" ? m.key : "", enabled: m.enabled !== false }));
+  if (Array.isArray(s.mcpServers)) clean.mcpServers = s.mcpServers.filter((m) => m && typeof m.url === "string").map((m) => ({ id: m.id || uid(), name: String(m.name || ""), url: String(m.url), key: typeof m.key === "string" ? m.key : "", enabled: m.enabled !== false, lazy: m.lazy !== false }));
   Object.assign(state.settings, clean);
   saveSettings(); resetLinks(); loadSettingsForm(); reflectSettings(); renderChatBar();
   return Object.keys(clean).length;
@@ -1063,7 +1063,7 @@ function loadSettingsForm() {
 function renderMcpList() {
   const list = $("#mcp-list");
   const servers = state.settings.mcpServers || (state.settings.mcpServers = []);
-  const save = () => { saveSettings(); resetLinks(); reflectSettings(); };
+  const save = () => { saveSettings(); resetLinks(); reflectSettings(); renderChatBar(); };
   list.replaceChildren(...servers.map((srv) => {
     const status = h("span", { class: "hint", style: "flex:1;min-width:0" });
     const enabled = h("input", { type: "checkbox", title: "Enabled" }); enabled.checked = srv.enabled !== false;
@@ -1078,14 +1078,23 @@ function renderMcpList() {
     test.addEventListener("click", async () => {
       status.className = "hint"; status.textContent = "connecting…";
       const c = createMcp(srv.name || "MCP");
-      try { await c.connect(srv.url.trim(), srv.key); const t = await c.listTools(); status.className = "hint"; status.textContent = `OK · ${t.length} tools`; }
-      catch (e) { status.className = "hint error"; status.textContent = e.message; }
+      try {
+        await c.connect(srv.url.trim(), srv.key);
+        const t = await c.listTools();
+        status.className = "hint";
+        status.textContent = `OK · ${t.length} tools · ≈${fmtTok(tok(t.reduce((n, x) => n + toolChars({ name: x.name, description: x.description, inputSchema: x.inputSchema }), 0)))} tokens of tool definitions`;
+      } catch (e) { status.className = "hint error"; status.textContent = e.message; }
     });
     const remove = h("button", { class: "link-btn danger", type: "button", title: "Remove" }, "✕");
     remove.addEventListener("click", () => { state.settings.mcpServers = servers.filter((x) => x !== srv); save(); renderMcpList(); });
+    const lazy = h("input", { type: "checkbox" }); lazy.checked = srv.lazy !== false;
+    lazy.addEventListener("change", () => { srv.lazy = lazy.checked; saveSettings(); renderChatBar(); });
     return h("div", { class: "mcp-item" },
       h("div", { class: "mcp-head" }, enabled, name, test, remove),
-      url, key, status);
+      url, key,
+      h("label", { style: "display:flex;gap:8px;align-items:flex-start;font-size:12.5px;color:var(--muted)" }, lazy,
+        h("span", { text: "Load on demand: a chat gets this server's tools only once the AI asks for them. Saves context in chats that don't use it. Untick to give every chat its tools from the start." })),
+      status);
   }));
   if (!servers.length) list.replaceChildren(h("p", { class: "hint", text: "No extra MCP servers. The AI uses ssh-terminal's tools; add more here." }));
 }
@@ -1236,17 +1245,38 @@ function systemFor(chat, ids, canRun) {
   const base = systemPrompt(ids, canRun);
   return chat.summary ? `${base}\n\nThis conversation was compressed to save context. Summary of everything before this point:\n${chat.summary}` : base;
 }
-let toolChars = 0; // size of the tool definitions last sent, for the estimate below
-/** A chat's context by rule of thumb (about four characters per token), without the tool definitions. */
-function estimateTokens(chat) {
-  let chars = systemFor(chat, scopeIds(chat), true).length;
+const tok = (chars) => Math.ceil(chars / 4); // rule of thumb: about four characters per token
+/** What a chat sends besides the tools, in estimated tokens: { system, messages }. */
+function textParts(chat) {
+  let chars = 0;
   for (const m of liveItems(chat)) {
     if (m.role === "notice") continue;
     chars += (m.content || "").length + 8;
     for (const t of m.tools || []) chars += t.name.length + JSON.stringify(t.args || {}).length + (t.result || "").length + 16;
   }
-  return Math.ceil(chars / 4);
+  return { system: tok(systemFor(chat, scopeIds(chat), true).length), messages: tok(chars) };
 }
+/** A chat's context by rule of thumb, without the tool definitions. */
+function estimateTokens(chat) { const p = textParts(chat); return p.system + p.messages; }
+/**
+ * The tool definitions a chat sends, by the current settings, in estimated tokens:
+ * { parts: [{ label, tokens }], waiting: [{ label, tokens }] } (waiting: on demand, not loaded).
+ */
+function toolUse(chat) {
+  const loaded = new Set(chat.loadedMcp || []), parts = [], waiting = [];
+  if (toolSizes.ssh) parts.push({ label: "ssh-terminal", tokens: tok(toolSizes.ssh) });
+  let loader = 0;
+  for (const s of mcpServersCfg()) {
+    const d = toolSizes.mcp[s.id];
+    if (!d) continue; // not reached yet: its size is known after the next message
+    const label = s.name || d.label;
+    if (s.lazy === false || loaded.has(s.id)) parts.push({ label, tokens: tok(d.chars) });
+    else { waiting.push({ label, tokens: tok(d.chars) }); loader += d.line; }
+  }
+  if (loader) parts.push({ label: "on-demand loader", tokens: tok(LOADER_BASE + loader) });
+  return { parts, waiting };
+}
+const toolParts = (chat) => toolUse(chat).parts;
 /**
  * How many tokens the AI holds for a chat. Starts from the count the endpoint reported with its
  * last reply and adds an estimate of what was added since (command output, mostly). `approx` when
@@ -1254,8 +1284,18 @@ function estimateTokens(chat) {
  */
 function contextTokens(chat) {
   const est = estimateTokens(chat), m = chat.measured;
-  if (!m) return { tokens: est + Math.ceil(toolChars / 4), approx: true };
+  if (!m) return { tokens: est + toolParts(chat).reduce((n, p) => n + p.tokens, 0), approx: true };
   return { tokens: m.tokens + Math.max(0, est - m.est), approx: est > m.est };
+}
+/** Where a chat's context goes, roughly, for the readout's tooltip. */
+function contextBreakdown(chat) {
+  const p = textParts(chat), tools = toolParts(chat);
+  const lines = [`Instructions and servers in scope: ≈${fmtTok(p.system)}`];
+  for (const t of tools) lines.push(`Tools, ${t.label}: ≈${fmtTok(t.tokens)}`);
+  lines.push(`Messages and command output: ≈${fmtTok(p.messages)}`);
+  const { waiting } = toolUse(chat);
+  if (waiting.length) lines.push(`Not loaded in this chat (the AI loads them when it needs them): ${waiting.map((d) => `${d.label} ≈${fmtTok(d.tokens)}`).join(", ")}`);
+  return lines.join("\n");
 }
 const fmtTok = (n) => (n < 1000 ? String(n) : n < 10_000 ? (n / 1000).toFixed(1) + "k" : n < 1_000_000 ? Math.round(n / 1000) + "k" : (n / 1_000_000).toFixed(2) + "M");
 
@@ -1291,7 +1331,8 @@ function renderChatBar() {
   label.title = (active.measured
     ? "What the AI holds for this chat: the count your endpoint reported with its last reply" + (ctx.approx ? ", plus an estimate of what was added since." : ".")
     : "An estimate (about four characters per token). It is replaced by the endpoint's own count after the next reply, if the endpoint reports one.")
-    + (win ? "" : " Set the model's context window in Settings to see how full this is.");
+    + (win ? "" : " Set the model's context window in Settings to see how full this is.")
+    + "\n\nRoughly where it goes (every request sends all of it):\n" + contextBreakdown(active);
   $("#ctx-meter").hidden = !win;
   $("#ctx-fill").style.width = Math.min(100, pct) + "%";
   $("#ctx-bar").classList.toggle("warn", win > 0 && pct >= 75 && pct < 90);
@@ -1579,26 +1620,76 @@ function linksFor(chat) {
 }
 /** The MCP settings changed: every chat connects afresh with its next message. */
 function resetLinks() { chatLinks.clear(); }
-// Build the AI's toolset: ssh-terminal's allow-listed tools plus every enabled MCP server's tools,
-// namespaced so names can't collide. route maps the AI-visible name -> { client, realName, confirm }.
+// ---- the AI's toolset --------------------------------------------------------
+// Every request carries the definitions of every tool the AI is given, and an MCP server can have
+// big ones (GraphMCP's chart tools are 5,000-8,000 characters each). So an MCP server set to load
+// on demand is not given to a chat at first. The AI gets one small tool, load_tools, that names
+// those servers and their tools; when it calls it, the server's tools are added to that chat.
+const LOADER = "load_tools";
+const toolChars = (t) => JSON.stringify(t).length;
+/**
+ * Tool sizes in characters, from the last toolset built, for the context estimate. Kept across
+ * reloads. { ssh, mcp: { server id -> { label, chars, line } } }: `line` is the server's entry in
+ * load_tools' description.
+ */
+let toolSizes = store.get("toolSizes2", { ssh: 0, mcp: {} });
+
+const loaderLine = (d) => `- ${d.key} (${d.label}): ${d.tools.map((t) => t.realName).join(", ")}`;
+function loaderTool(pending) {
+  return {
+    name: LOADER,
+    description: `Load the tools of an MCP server that is available but not loaded yet, to use it in this conversation. Load one only when the task needs it: its tools make every later request bigger. Available:\n${pending.map(loaderLine).join("\n")}`.slice(0, 4000),
+    inputSchema: { type: "object", properties: { server: { type: "string", enum: pending.map((d) => d.key), description: "Which server to load." } }, required: ["server"] },
+  };
+}
+const LOADER_BASE = toolChars(loaderTool([])); // load_tools without any server listed
+
+/**
+ * Build the AI's toolset: ssh-terminal's allow-listed tools plus every enabled MCP server's tools,
+ * namespaced so names can't collide. route maps the AI-visible name -> { client, realName, confirm }
+ * (or { local } for load_tools). toolsFor(chat) is what to send for a chat at this moment.
+ */
 async function buildToolset(links, notes) {
-  const aiTools = [], route = new Map();
-  if (links.ssh.connected()) for (const t of await sshTools(links.ssh)) { aiTools.push(t); route.set(t.name, { client: links.ssh, realName: t.name, confirm: SSH_TOOL_CONFIRM.has(t.name) }); }
+  const base = [], route = new Map(), deferred = [];
+  if (links.ssh.connected()) for (const t of await sshTools(links.ssh)) { base.push(t); route.set(t.name, { client: links.ssh, realName: t.name, confirm: SSH_TOOL_CONFIRM.has(t.name) }); }
+  const sizes = { ssh: base.reduce((n, t) => n + toolChars(t), 0), mcp: {} };
   const cfg = mcpServersCfg();
   for (let i = 0; i < cfg.length; i++) {
-    const s = cfg[i], client = links.extra.get(s.id);
+    const s = cfg[i], client = links.extra.get(s.id), label = s.name || "MCP";
     if (!client) continue;
     try {
       if (!client.connected()) await client.connect(s.url, s.key);
+      const tools = [];
       for (const t of await client.listTools()) {
         const aiName = ("mcp" + i + "_" + t.name).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
         const readOnly = t.annotations && t.annotations.readOnlyHint === true;
-        aiTools.push({ name: aiName, description: `[${s.name || "MCP"}] ${t.description || ""}`.slice(0, 1024), inputSchema: t.inputSchema });
+        tools.push({ name: aiName, description: `[${label}] ${t.description || ""}`.slice(0, 1024), inputSchema: t.inputSchema, realName: t.name });
         route.set(aiName, { client, realName: t.name, confirm: !readOnly });
       }
+      const entry = { id: s.id, key: "mcp" + i, label, tools };
+      sizes.mcp[s.id] = { label, chars: tools.reduce((n, t) => n + toolChars(t), 0), line: loaderLine(entry).length + 12 };
+      if (s.lazy === false) base.push(...tools);
+      else deferred.push(entry);
     } catch (e) { if (notes) notes.push(`⚠ MCP server "${s.name || s.url}" unreachable: ${e.message}`); }
   }
-  return { aiTools, route };
+  toolSizes = sizes;
+  store.set("toolSizes2", sizes);
+  store.del("toolSizes");
+  const strip = ({ realName, ...t }) => t; // realName is for the loader's list, not the endpoint
+  const toolsFor = (chat) => {
+    const loaded = new Set(chat.loadedMcp || []);
+    const pending = deferred.filter((d) => !loaded.has(d.id));
+    return [...base, ...deferred.filter((d) => loaded.has(d.id)).flatMap((d) => d.tools.map(strip)), ...(pending.length ? [loaderTool(pending)] : [])];
+  };
+  // The AI asks for a server's tools: add them to this chat, from its next step on.
+  const load = (chat, args) => {
+    const d = deferred.find((x) => x.key === args?.server);
+    if (!d) return { text: `No such server. Available: ${deferred.map((x) => x.key).join(", ") || "none"}.`, isError: true };
+    if (!(chat.loadedMcp || []).includes(d.id)) chat.loadedMcp = [...(chat.loadedMcp || []), d.id];
+    return { text: `Loaded ${d.tools.length} tools from ${d.label}: ${d.tools.map((t) => t.name).join(", ")}. You can call them now.`, isError: false };
+  };
+  route.set(LOADER, { local: load, realName: LOADER, confirm: false });
+  return { toolsFor, route };
 }
 
 // ---- OS / flavor fingerprinting --------------------------------------------
@@ -1770,13 +1861,12 @@ async function runTurn(chat, text) {
     }
     // Assemble tools from ssh-terminal and any added MCP servers.
     const toolNotes = [];
-    const { aiTools, route } = await buildToolset(links, toolNotes);
-    toolChars = JSON.stringify(aiTools).length;
+    const { toolsFor, route } = await buildToolset(links, toolNotes);
     for (const n of toolNotes) chat.items.push({ role: "assistant", content: n, tools: [] });
     if (toolNotes.length) touch(chat);
     for (let step = 0; step < MAX_STEPS; step++) {
       if (ctrl.signal.aborted) { chat.items.push({ role: "notice", content: "Stopped. A command that was already sent keeps running on the server." }); break; }
-      const { text: out, toolCalls, usage } = await callModel({ system: systemFor(chat, scope, true), items: liveItems(chat), tools: aiTools }, ctrl.signal);
+      const { text: out, toolCalls, usage } = await callModel({ system: systemFor(chat, scope, true), items: liveItems(chat), tools: toolsFor(chat) }, ctrl.signal);
       const item = { role: "assistant", content: out || "", tools: toolCalls.map((tc) => ({ id: tc.id, name: tc.name, args: tc.args, result: "", isError: false, done: false })) };
       if (!toolCalls.length && !item.content) item.content = "(no response)";
       chat.items.push(item);
@@ -1796,7 +1886,7 @@ async function runTurn(chat, text) {
           if (!confirm(`Chat “${chat.title}”\n\nRun ${rt.realName}${where ? " on " + where : ""}?\n\n${what}`)) { finish("Declined by the user.", true); continue; }
         }
         rec.started = true; touch(chat);
-        try { const r = await rt.client.callTool(rt.realName, rec.args); finish((r.text || "(no output)").slice(0, RESULT_CAP), r.isError); }
+        try { const r = rt.local ? rt.local(chat, rec.args) : await rt.client.callTool(rt.realName, rec.args); finish((r.text || "(no output)").slice(0, RESULT_CAP), r.isError); }
         catch (te) { finish("Error: " + te.message, true); }
       }
     }
@@ -1908,7 +1998,8 @@ async function compressContext(chat) {
     }, ctrl.signal);
     const summary = (text || "").trim();
     if (!summary) throw new Error("the AI returned an empty summary");
-    Object.assign(chat, { summary, cut: chat.items.length, measured: null });
+    // Tools loaded on demand are dropped too: the AI loads them again if the work still needs them.
+    Object.assign(chat, { summary, cut: chat.items.length, measured: null, loadedMcp: [] });
     Object.assign(note, { kind: "cut", summary, content: `Context compressed, from about ${fmtTok(before)} to about ${fmtTok(contextTokens(chat).tokens)} tokens. The AI continues from a summary of everything above.` });
   } catch (ex) {
     Object.assign(note, { err: true, content: ex.name === "AbortError" ? "Compressing was stopped. Nothing changed." : `Could not compress the context: ${ex.message}. Nothing changed.` });
@@ -1922,7 +2013,7 @@ function clearContext(chat) {
   if (isRunning(chat)) return;
   if (!confirm("Clear this chat's context?\n\nThe AI will no longer know anything above this point, including which servers it was working on. The transcript stays on screen. This cannot be undone.")) return;
   chat.items.push({ role: "notice", kind: "cut", content: "Context cleared. The AI no longer sees anything above this line." });
-  Object.assign(chat, { summary: "", cut: chat.items.length, matched: [], measured: null });
+  Object.assign(chat, { summary: "", cut: chat.items.length, matched: [], measured: null, loadedMcp: [] });
   touch(chat);
 }
 $("#ctx-compress").addEventListener("click", () => compressContext(activeChat()));
